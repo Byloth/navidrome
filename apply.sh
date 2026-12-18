@@ -1,5 +1,6 @@
 #!/bin/sh
-# Copia il tema nei sorgenti di Navidrome e lo registra in themes/index.js (idempotente).
+# Copia i temi (theme/) nei sorgenti di Navidrome, li registra in themes/index.js e applica le patch (patches/).
+# Idempotente.
 # Uso: ./apply.sh [percorso-sorgenti-navidrome]
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -7,11 +8,11 @@ ND=${1:-"$HERE/../.local/src/navidrome"}
 T="$ND/ui/src/themes"
 [ -f "$T/index.js" ] || { echo "themes/index.js non trovato in $T" >&2; exit 1; }
 rm -rf "$T/byloth"
-cp -r "$HERE/src/byloth" "$T/byloth"
+cp -r "$HERE/theme/src/byloth" "$T/byloth"
 # Famiglia di temi: file → chiave in themes/index.js (la chiave è ciò che il browser salva come preferenza)
 for pair in bylothTheme:BylothTheme bylothLightTheme:BylothLightTheme frangagDarkTheme:FrangagDarkTheme frangagLightTheme:FrangagLightTheme; do
   file=${pair%%:*}; key=${pair##*:}
-  cp "$HERE/src/$file.js" "$T/$file.js"
+  cp "$HERE/theme/src/$file.js" "$T/$file.js"
   if ! grep -q "^import $key " "$T/index.js"; then
     sed -i "/^import SolarizedLightTheme/a import $key from './$file'" "$T/index.js"
   fi

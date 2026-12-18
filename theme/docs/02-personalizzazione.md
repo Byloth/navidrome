@@ -126,7 +126,7 @@ Il tema importa i file `.woff2` (Vite li impacchetta con hash). Il canale C dich
 ## 6. Oltre il tema: la patch al menu (terza revisione)
 
 L'utente ha chiesto gruppi Artisti/Tracce con apertura esclusiva: non si possono fare con un tema. Servono modifiche
-al JSX del menu, in `theme/patches/navidrome-v0.65.0-byloth.patch` (applicata da `apply.sh`):
+al JSX del menu, in `patches/navidrome-v0.65.0-byloth.patch` (applicata da `apply.sh`):
 - `ui/src/layout/libraryLists.jsx` (nuovo): le 7 viste di Artisti e Tracce (ordinamento e filtro in query string;
   Artisti sempre con `role: albumartist`).
 - `ui/src/layout/Menu.jsx`: gruppi, stato `openGroup` / `activeGroup`, voci attive per percorso e parametri, divisori fissi.
