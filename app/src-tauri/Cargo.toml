@@ -1,6 +1,6 @@
 [package]
 name = "navidrome-app"
-version = "0.1.0"
+version = "0.2.0"
 description = "Client desktop non ufficiale per Navidrome"
 license = "GPL-3.0-or-later"
 edition = "2021"

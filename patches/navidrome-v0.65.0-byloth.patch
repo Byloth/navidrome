@@ -1,5 +1,5 @@
 diff --git a/resources/i18n/it.json b/resources/i18n/it.json
-index 6560435..8a9dcfd 100644
+index 6560435..967bbec 100644
 --- a/resources/i18n/it.json
 +++ b/resources/i18n/it.json
 @@ -621,6 +621,7 @@
@@ -10,7 +10,15 @@ index 6560435..8a9dcfd 100644
                  "desktop_notifications": "Notifiche desktop",
                  "lastfmNotConfigured": "La chiave API di Last.fm non è configurata",
                  "lastfmScrobbling": "Esegui lo scrobbling tramite Last.fm",
-@@ -663,7 +664,14 @@
+@@ -638,6 +639,7 @@
+         "playlists": "Playlist",
+         "sharedPlaylists": "Playlist condivise",
+         "about": "Info",
++        "downloadApp": "Scarica l'app",
+         "onlyFavourites": "Mostra solo i preferiti"
+     },
+     "player": {
+@@ -663,7 +665,14 @@
              "orderLoop": "Ripeti",
              "singleLoop": "Ripeti traccia",
              "shufflePlay": "Casuale"
@@ -1422,7 +1430,7 @@ index 0000000..6ee5169
 +  return `radial-gradient(130% 62% at 50% var(--by-mp-gy, 40%), rgb(${a}) 0%, rgba(${b},.85) 48%, rgba(${b},0) 100%)`
 +}
 diff --git a/ui/src/i18n/en.json b/ui/src/i18n/en.json
-index f2077b6..ec5e6bd 100644
+index f2077b6..112d4aa 100644
 --- a/ui/src/i18n/en.json
 +++ b/ui/src/i18n/en.json
 @@ -684,6 +684,7 @@
@@ -1433,7 +1441,17 @@ index f2077b6..ec5e6bd 100644
          "desktop_notifications": "Desktop Notifications",
          "lastfmNotConfigured": "Last.fm API-Key is not configured",
          "lastfmScrobbling": "Scrobble to Last.fm",
-@@ -726,7 +727,14 @@
+@@ -701,7 +702,8 @@
+     "playlists": "Playlists",
+     "onlyFavourites": "Only show favourites",
+     "sharedPlaylists": "Shared Playlists",
+-    "about": "About"
++    "about": "About",
++    "downloadApp": "Download the app"
+   },
+   "player": {
+     "playListsText": "Play Queue",
+@@ -726,7 +728,14 @@
        "orderLoop": "Repeat",
        "singleLoop": "Repeat One",
        "shufflePlay": "Shuffle"
@@ -1449,6 +1467,118 @@ index f2077b6..ec5e6bd 100644
    },
    "about": {
      "links": {
+diff --git a/ui/src/layout/AppBar.jsx b/ui/src/layout/AppBar.jsx
+index 460d33b..cd082f3 100644
+--- a/ui/src/layout/AppBar.jsx
++++ b/ui/src/layout/AppBar.jsx
+@@ -21,6 +21,7 @@ import PersonalMenu from './PersonalMenu'
+ import ActivityPanel from './ActivityPanel'
+ import NowPlayingPanel from './NowPlayingPanel'
+ import UserMenu from './UserMenu'
++import DownloadAppItem from './DownloadAppItem' // [Byloth patch]
+ import config from '../config'
+ 
+ const useStyles = makeStyles(
+@@ -147,6 +148,8 @@ const CustomUserMenu = ({ onClick, ...rest }) => {
+           .filter(settingsResources)
+           .map((r) => renderSettingsMenuItemLink(r))}
+         <Divider />
++        {/* [Byloth patch] */}
++        <DownloadAppItem />
+         <DialogMenuItem
+           label={translate('menu.about')}
+           icon={MdInfo}
+diff --git a/ui/src/layout/DownloadAppItem.jsx b/ui/src/layout/DownloadAppItem.jsx
+new file mode 100644
+index 0000000..c7c02a7
+--- /dev/null
++++ b/ui/src/layout/DownloadAppItem.jsx
+@@ -0,0 +1,57 @@
++// [Byloth patch] "Scarica l'app" nel menu utente: l'installer dell'app desktop per il sistema in uso.
++// Di default punta alle release pubbliche; in compilazione si può indicare un altro installer (per esempio uno che ha già
++// dentro l'indirizzo del server): VITE_APP_DOWNLOAD_WINDOWS e VITE_APP_DOWNLOAD_LINUX, anche relativi a questa pagina.
++import React, { forwardRef } from 'react'
++import { useTranslate } from 'react-admin'
++import { MdInstallDesktop } from 'react-icons/md'
++import { ListItemIcon, makeStyles, MenuItem } from '@material-ui/core'
++
++const RELEASES = 'https://github.com/Byloth/navidrome/releases/latest/download/'
++
++const INSTALLERS = {
++  windows:
++    import.meta.env.VITE_APP_DOWNLOAD_WINDOWS ||
++    `${RELEASES}Navidrome-Windows-x64.exe`,
++  linux:
++    import.meta.env.VITE_APP_DOWNLOAD_LINUX ||
++    `${RELEASES}Navidrome-Linux-x64.AppImage`,
++}
++
++/** L'installer per questo computer, o null: telefoni, altri sistemi, oppure siamo già dentro l'app. */
++export const installerFor = (userAgent, insideApp) => {
++  if (insideApp || /Android|Mobile|CrOS/.test(userAgent)) return null
++  if (/Windows NT/.test(userAgent)) return INSTALLERS.windows
++  if (/Linux x86_64/.test(userAgent)) return INSTALLERS.linux
++  return null
++}
++
++const useStyles = makeStyles((theme) => ({
++  root: { color: theme.palette.text.secondary },
++  icon: { minWidth: theme.spacing(5) },
++}))
++
++const DownloadAppItem = forwardRef(({ onClick }, ref) => {
++  const translate = useTranslate()
++  const classes = useStyles()
++  const href = installerFor(navigator.userAgent, !!window.__navidromeApp)
++  if (!href) return null
++  return (
++    <MenuItem
++      ref={ref}
++      component="a"
++      href={href}
++      download
++      onClick={onClick}
++      className={classes.root}
++    >
++      <ListItemIcon className={classes.icon}>
++        <MdInstallDesktop size={24} />
++      </ListItemIcon>
++      {translate('menu.downloadApp')}
++    </MenuItem>
++  )
++})
++
++DownloadAppItem.displayName = 'DownloadAppItem'
++
++export default DownloadAppItem
+diff --git a/ui/src/layout/DownloadAppItem.test.jsx b/ui/src/layout/DownloadAppItem.test.jsx
+new file mode 100644
+index 0000000..062add4
+--- /dev/null
++++ b/ui/src/layout/DownloadAppItem.test.jsx
+@@ -0,0 +1,22 @@
++// [Byloth patch]
++import { describe, expect, it } from 'vitest'
++import { installerFor } from './DownloadAppItem'
++
++const UA = {
++  windows: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
++  linux: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36',
++  android: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) Mobile Safari/537.36',
++  mac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
++}
++
++describe('installerFor', () => {
++  it('offers the installer of the current desktop system', () => {
++    expect(installerFor(UA.windows, false)).toMatch(/Windows.*\.exe$/)
++    expect(installerFor(UA.linux, false)).toMatch(/Linux.*\.AppImage$/)
++  })
++  it('offers nothing on phones, unsupported systems or inside the app', () => {
++    expect(installerFor(UA.android, false)).toBeNull()
++    expect(installerFor(UA.mac, false)).toBeNull()
++    expect(installerFor(UA.windows, true)).toBeNull()
++  })
++})
 diff --git a/ui/src/layout/Menu.jsx b/ui/src/layout/Menu.jsx
 index 45f40b2..06ad175 100644
 --- a/ui/src/layout/Menu.jsx

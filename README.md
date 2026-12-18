@@ -9,7 +9,7 @@ Personalizzazioni per [Navidrome](https://www.navidrome.org/), il server musical
 |---|---|
 | [`theme/`](theme/README.md) | quattro temi per la web UI: Byloth e Frangag, chiari e scuri. Con design system, maquette e test |
 | [`patches/`](patches/README.md) | modifiche ai sorgenti di Navidrome 0.65: menu laterale a gruppi, player mobile |
-| [`app/`](app/README.md) | app desktop per Windows: Navidrome in una finestra, controlli multimediali di sistema, stato su Discord |
+| [`app/`](app/README.md) | app desktop per Windows e Linux: Navidrome in una finestra, controlli multimediali di sistema, stato su Discord |
 
 Temi e patch si applicano insieme ai sorgenti di Navidrome:
 

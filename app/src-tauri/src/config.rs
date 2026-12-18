@@ -12,8 +12,18 @@ fn path(app: &AppHandle) -> Option<PathBuf> {
     Some(app.path().app_config_dir().ok()?.join("config.json"))
 }
 
+/// Indirizzo deciso quando l'app è stata compilata, con la variabile d'ambiente `NAVIDROME_SERVER` (vedi build.rs).
+fn preset() -> Option<Url> {
+    option_env!("NAVIDROME_SERVER").and_then(parse_server)
+}
+
+/// Senza configurazione vale l'indirizzo deciso in compilazione, se c'è. Con "Cambia server" la configurazione esiste
+/// ma è vuota: in quel caso si chiede sempre.
 pub fn load(app: &AppHandle) -> Config {
-    path(app).and_then(|p| fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    path(app)
+        .and_then(|p| fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| Config { server: preset() })
 }
 
 pub fn save(app: &AppHandle, config: &Config) -> io::Result<()> {

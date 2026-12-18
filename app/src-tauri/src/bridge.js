@@ -109,6 +109,21 @@
     clearTimeout(timer)
     timer = setTimeout(report, 120)
   }
+  // WebKitGTK (Linux): dopo un salto, riprendendo dalla pausa il brano riparte da zero. Si rimette dov'era.
+  if (navigator.userAgent.includes('Linux')) {
+    let resume = null
+    const on = (type, handler) =>
+      document.addEventListener(type, (e) => e.target === getAudio() && handler(e.target), true)
+    on('pause', (audio) => (resume = { src: audio.currentSrc, time: audio.currentTime }))
+    on('seeking', (audio) => audio.paused && resume && (resume.time = audio.currentTime)) // salto durante la pausa
+    on('timeupdate', (audio) => {
+      if (!resume || audio.paused) return
+      const { src, time } = resume
+      resume = null
+      if (audio.currentSrc === src && audio.currentTime < time - 0.5) audio.currentTime = time
+    })
+  }
+
   // gli eventi di <audio> non risalgono il DOM, ma si possono ascoltare in cattura
   for (const type of ['play', 'playing', 'pause', 'seeked', 'loadedmetadata', 'durationchange', 'ended', 'emptied']) {
     document.addEventListener(type, (e) => e.target === getAudio() && soon(), true)

@@ -1,0 +1,71 @@
+# Installer dell'app desktop. Parte con un tag "app-v…" (git tag app-v0.1.0 && git push --tags) e pubblica la release.
+name: App desktop
+
+on:
+  push:
+    tags: ['app-v*']
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  bozza:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --title "App desktop ${TAG#app-v}" --notes "$NOTES"
+        env:
+          NOTES: |
+            - **Windows**: `Navidrome-Windows-x64.exe`. Non è firmato: se compare "PC protetto da Windows", **Ulteriori informazioni → Esegui comunque**.
+            - **Linux**: `Navidrome-Linux-x64.AppImage` (da rendere eseguibile) oppure `Navidrome-Linux-x64.deb` per Debian e Ubuntu.
+
+            App non ufficiale, non affiliata al progetto Navidrome.
+
+  build:
+    needs: bozza
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - name: Librerie di sistema
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+      - run: cargo test --locked
+        working-directory: app/src-tauri
+      - run: npx --yes @tauri-apps/cli@2 build
+        env:
+          # vuota = l'app chiede l'indirizzo del server; chi fa un fork può impostare la propria
+          NAVIDROME_SERVER: ${{ vars.NAVIDROME_SERVER }}
+      - name: Carica nella release
+        run: |
+          cd src-tauri/target/release/bundle
+          mkdir out
+          case "$RUNNER_OS" in
+            Windows) cp nsis/*-setup.exe out/Navidrome-Windows-x64.exe ;;
+            Linux)
+              cp appimage/*.AppImage out/Navidrome-Linux-x64.AppImage
+              cp deb/*.deb out/Navidrome-Linux-x64.deb ;;
+          esac
+          gh release upload "$TAG" out/* --clobber
+
+  pubblica:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh release edit "$TAG" --draft=false --latest
