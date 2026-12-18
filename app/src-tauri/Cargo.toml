@@ -1,0 +1,39 @@
+[package]
+name = "navidrome-app"
+version = "0.1.0"
+description = "Client desktop non ufficiale per Navidrome"
+license = "GPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.85"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+discord-rich-presence = "1.1"
+# native-tls: su Windows usa i certificati e la crittografia di sistema (niente da compilare in più)
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+souvlaki = "0.9"
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_Registry",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

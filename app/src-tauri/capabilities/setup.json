@@ -1,0 +1,6 @@
+{
+  "identifier": "setup",
+  "description": "Pagina locale in cui si sceglie il server: può solo salvarne l'indirizzo.",
+  "windows": ["main"],
+  "permissions": ["allow-save-server"]
+}
