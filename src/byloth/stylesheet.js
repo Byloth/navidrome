@@ -257,6 +257,17 @@ header div:has(> .MuiIconButton-root) > .MuiCircularProgress-root {
 .MuiListItemAvatar-root > div:has(> img) { border-radius: 50%; }
 .MuiListItemAvatar-root { display: flex; align-items: center; margin-right: ${v('space-3')}; }
 
+/* 4b. Intestazione del disco negli album multi-disco ("Disco 1"): miniatura come gli avatar delle liste — 40 px, 8 px sopra
+   e sotto (riga da 56), angoli radius-sm, filo interno sopra l'immagine. Navidrome la disegna a 48 px a filo della riga.
+   L'<img> non ha contenitore: il filo è un outline con offset negativo (segue gli angoli arrotondati). */
+.MuiTableCell-root[colspan]:has(> h6 > img) { padding-top: ${v('space-2')} !important; padding-bottom: ${v('space-2')} !important; }
+.MuiTableCell-root[colspan] > h6:has(> img) { gap: ${v('space-3')}; }
+.MuiTableCell-root[colspan] > h6 > img {
+  width: 40px !important; height: 40px !important; margin: 0 !important;
+  border-radius: ${v('radius-sm')} !important;
+  outline: 1px solid ${v('border')}; outline-offset: -1px; box-shadow: ${v('shadow-1')};
+}
+
 /* 6. Select vuoti ("—"): l'etichetta resta sollevata, il bordo passa sotto come una tacca */
 .MuiFormControl-root:has(.MuiSelect-select > span:only-child) > .MuiInputLabel-outlined:not(.MuiInputLabel-shrink) {
   transform: translate(14px, -6px) scale(0.75);
@@ -617,6 +628,103 @@ ${P} .music-player-lyric {
 }
 .react-jinke-music-player .audio-circle-process-bar circle.stroke { stroke: ${v('accent')} !important; }
 .react-jinke-music-player .audio-circle-process-bar circle.bg { stroke: ${v('state-active')} !important; }
+
+/* ═══ 9. Player mobile Byloth (patch: ui/src/audioplayer/MobilePlayer.jsx; docs/03 §Player mobile) ═══
+   Un'unica isola di vetro: da barra in fondo (8 px dai lati, 64 px) a schermo intero. La forma la disegna il JS con
+   clip-path (che ritaglia anche i clic); qui solo l'aspetto. La UI mobile della libreria resta montata ma nascosta. */
+body.by-mp-on .react-jinke-music-player-mobile,
+body.by-mp-on .react-jinke-music-player { display: none !important; }
+body.by-mp-on .audio-lists-panel, body.by-mp-on .music-player-lyric { z-index: calc(${v('z-player')} + 10) !important; }
+body.by-mp-on #main-content { padding-bottom: calc(${v('space-6')} + env(safe-area-inset-bottom)); }
+.by-mp {
+  position: fixed; inset: 0; z-index: ${v('z-player')};
+  clip-path: inset(calc(100% - 72px - env(safe-area-inset-bottom)) 8px calc(8px + env(safe-area-inset-bottom)) 8px round 14px);
+  background-color: ${v('glass-overlay')};
+  backdrop-filter: saturate(1.4) blur(24px); -webkit-backdrop-filter: saturate(1.4) blur(24px);
+  color: ${v('text')}; font-family: ${v('font')};
+  -webkit-tap-highlight-color: transparent;
+}
+.by-mp, .by-mp *, .by-mp *::before, .by-mp *::after { box-sizing: border-box; }
+.by-mp button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.by-mp :focus-visible { outline: 2px solid ${v('focus-ring')}; outline-offset: 2px; }
+.by-mp .MuiSvgIcon-root { font-size: 24px; display: block; }
+.by-mp-grads { position: absolute; inset: 0; pointer-events: none; opacity: 0; }
+.by-mp-grad { position: absolute; inset: 0; }
+.by-mp-grad-b { opacity: 0; }
+.by-mp-bi { width: 44px; height: 44px; flex: none; border-radius: 50%; display: grid; place-items: center; color: ${v('text-secondary')}; }
+.by-mp-bi:active { background-color: ${v('state-active')}; }
+.by-mp-bi.on { color: ${v('accent')}; }
+.by-mp-bi:disabled { opacity: .38; cursor: default; }
+.by-mp-bi svg { width: 24px; height: 24px; }
+.by-mp-pp {
+  width: 40px; height: 40px; flex: none; border-radius: 50%; display: grid; place-items: center;
+  background-color: ${v('accent')} !important; color: ${v('on-accent')} !important;
+  transition: background-color ${v('dur-fast')} ${v('ease-standard')}, transform ${v('dur-base')} ${v('ease-spring')};
+}
+.by-mp-pp:active { background-color: ${v('accent-active')} !important; transform: scale(0.96); }
+.by-mp-t { font-weight: ${v('weight-semibold')}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.by-mp-s { font-size: ${v('text-sm')}; color: ${v('text-secondary')}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.by-mp-titles { flex: 1; min-width: 0; }
+.by-mp img { user-select: none; -webkit-user-drag: none; }
+
+/* barra ridotta */
+.by-mp-mini {
+  position: absolute; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); height: 64px;
+  display: flex; align-items: center; gap: 2px; padding: 0 8px 0 10px; overflow: hidden;
+  border-radius: ${v('radius-lg')}; border: 1px solid ${v('border-subtle')};
+  touch-action: none; user-select: none; -webkit-user-select: none; will-change: transform, opacity;
+}
+.by-mp-mline { position: absolute; left: 0; right: 0; top: 0; height: 2px; background-color: ${v('border-subtle')}; }
+.by-mp-mline i { display: block; height: 100%; width: 100%; background-color: ${v('accent')}; transform-origin: 0 0; transform: scaleX(0); }
+.by-mp-mstrip { position: relative; flex: 1; min-width: 0; height: 100%; overflow: hidden; border-radius: ${v('radius-sm')}; }
+.by-mp-ms { position: absolute; inset: 0; display: flex; align-items: center; gap: ${v('space-3')}; will-change: transform; }
+.by-mp-ms img { width: 44px; height: 44px; flex: none; border-radius: ${v('radius-sm')}; box-shadow: ${v('shadow-1')}; object-fit: cover; }
+.by-mp-ms .by-mp-lv { margin-left: -4px; }
+.by-mp-lv:empty { width: 0; }
+
+/* schermo intero */
+.by-mp-full {
+  position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden;
+  padding: env(safe-area-inset-top) ${v('space-6')} calc(${v('space-5')} + env(safe-area-inset-bottom));
+  visibility: hidden; opacity: 0; will-change: transform, opacity;
+}
+.by-mp-head { display: flex; align-items: center; height: 60px; margin: 0 -12px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.by-mp-head .by-mp-bi { color: ${v('text')}; }
+.by-mp-from { flex: 1; min-width: 0; text-align: center; }
+.by-mp-from small { display: block; font-size: ${v('text-xs')}; color: ${v('text-secondary')}; }
+.by-mp-from a, .by-mp-from span { display: block; font-size: ${v('text-sm')}; font-weight: ${v('weight-semibold')}; color: ${v('text')}; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.by-mp-stage { position: relative; height: var(--by-mp-wc); margin: clamp(8px, 3vh, 28px) calc(-1 * ${v('space-6')}) 0; touch-action: none; user-select: none; -webkit-user-select: none; flex: none; }
+.by-mp-fc {
+  position: absolute; top: 0; left: calc(50% - var(--by-mp-wc) / 2); width: var(--by-mp-wc); height: var(--by-mp-wc);
+  border-radius: ${v('radius-xl')}; box-shadow: ${v('shadow-4')}; object-fit: cover; will-change: transform; pointer-events: none;
+}
+.by-mp-istrip { position: relative; height: 56px; flex: none; margin: clamp(16px, 3.5vh, 32px) calc(-1 * ${v('space-6')}) 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+.by-mp-ii { position: absolute; inset: 0; display: flex; align-items: center; gap: ${v('space-2')}; padding: 0 12px 0 ${v('space-6')}; will-change: transform; }
+.by-mp-ii .by-mp-t { font-size: ${v('text-xl')}; line-height: 1.3; }
+.by-mp-ii .by-mp-s { font-size: ${v('text-md')}; }
+.by-mp-prog { margin-top: 14px; flex: none; }
+.by-mp-radio { visibility: hidden; }
+.by-mp-rail { position: relative; height: 24px; touch-action: none; cursor: pointer; }
+.by-mp-rail::before { content: ''; position: absolute; left: 0; right: 0; top: 10px; height: 4px; border-radius: 2px; background-color: ${v('state-active')}; }
+.by-mp-rail i { position: absolute; left: 0; top: 10px; height: 4px; width: 100%; border-radius: 2px; background-color: ${v('text')}; transform-origin: 0 0; transform: scaleX(0); }
+.by-mp-rail b { position: absolute; top: 4px; left: -8px; width: 16px; height: 16px; border-radius: 50%; background-color: ${v('text')}; box-shadow: ${v('shadow-1')}; }
+.by-mp-times { display: flex; justify-content: space-between; font-size: ${v('text-xs')}; color: ${v('text-secondary')}; font-variant-numeric: tabular-nums; }
+.by-mp-ctrl { display: flex; align-items: center; justify-content: space-between; margin-top: clamp(6px, 2vh, 18px); flex: none; }
+.by-mp-big { width: 56px; height: 56px; color: ${v('text')}; }
+.by-mp-big svg { width: 36px; height: 36px; }
+.by-mp-pp-big { width: 64px; height: 64px; box-shadow: 0 6px 20px ${v('accent-glow')}; }
+.by-mp-pp-big svg { width: 34px; height: 34px; }
+.by-mp-ops { display: flex; justify-content: space-around; margin-top: auto; padding-top: ${v('space-3')}; }
+.by-mp-fly {
+  position: absolute; left: 0; top: 0; display: none; transform-origin: 0 0; pointer-events: none;
+  object-fit: cover; box-shadow: ${v('shadow-3')}; will-change: transform;
+}
+
+/* barra di avanzamento del player desktop: nei salti (clic, cambio di brano) scorre in dur-base; trascinando segue il dito */
+${PANEL} .progress-bar .rc-slider-track { transition: ${T('background-color')}, width ${v('dur-base')} ${v('ease-enter')}; }
+${PANEL} .progress-bar .rc-slider-handle { transition: ${T('scale, box-shadow')}, left ${v('dur-base')} ${v('ease-enter')}; }
+${PANEL} .progress-bar .rc-slider:has(.rc-slider-handle-dragging) .rc-slider-track { transition: ${T('background-color')}; }
+${PANEL} .progress-bar .rc-slider:has(.rc-slider-handle-dragging) .rc-slider-handle { transition: ${T('scale, box-shadow')}; }
 
 /* ═══ 8. Movimento ridotto (WCAG 2.3.3): niente traslazioni né scale, solo colori ═══ */
 @media (prefers-reduced-motion: reduce) {

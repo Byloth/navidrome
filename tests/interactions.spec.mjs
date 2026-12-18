@@ -55,12 +55,31 @@ test('riproduzione: play, pausa, avanzamento, coda, chiusura', async ({ page, id
     await panel.locator('.destroy-btn').click()
     await expect(panel).toBeHidden()
   } else {
-    // mobile: il player compatto apre lo schermo intero
-    const mobile = page.locator('.react-jinke-music-player-mobile')
-    if (!(await mobile.isVisible())) await page.locator('.react-jinke-music-player .music-player-controller').click()
-    await expect(mobile).toBeVisible()
-    await expectHittable(mobile.locator('.react-jinke-music-player-mobile-toggle .play-btn'), 'play mobile')
-    await mobile.locator('.react-jinke-music-player-mobile-toggle .play-btn').click()
+    // mobile: barra del player Byloth (docs/03 §13); il tocco apre lo schermo intero, ultima riga raggiungibile
+    const bar = page.locator('.by-mp-mini')
+    await expect(bar).toBeVisible()
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await page.waitForTimeout(400)
+    await expectHittable(page.locator('.MuiTableBody-root .MuiTableRow-root').last(), 'ultimo brano della lista')
+    await expectHittable(bar.locator('.by-mp-pp'), 'play mobile (barra)')
+    await bar.locator('.by-mp-pp').click()
+    await expect.poll(() => audio.evaluate((a) => a.paused)).toBe(true)
+    await bar.locator('.by-mp-pp').click()
+    await expect.poll(() => audio.evaluate((a) => !a.paused)).toBe(true)
+    await page.locator('.by-mp-mstrip').click()
+    const full = page.locator('.by-mp-full')
+    await expect(full).toHaveAttribute('aria-hidden', 'false')
+    await page.waitForTimeout(900)
+    // coda della libreria aperta dal nostro bottone, sopra il player
+    await full.locator('button[aria-label="Coda"]').click()
+    const queue = page.locator('.audio-lists-panel')
+    await expect(queue).toHaveClass(/show/)
+    await expectHittable(queue.locator('.audio-lists-panel-header-close-btn'), 'chiudi coda')
+    await queue.locator('.audio-lists-panel-header-close-btn').click()
+    await expect(queue).not.toHaveClass(/show/)
+    await page.waitForTimeout(600) // il pannello della coda scende
+    await expectHittable(full.locator('.by-mp-pp'), 'play mobile (schermo intero)')
+    await full.locator('.by-mp-pp').click()
     await expect.poll(() => audio.evaluate((a) => a.paused)).toBe(true)
   }
   expect(page.errors).toEqual([])

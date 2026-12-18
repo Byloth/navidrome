@@ -13,3 +13,4 @@ mockups/album-*.html
 tools/local.env
 tools/_lp.mjs
 tools/probe.mjs
+mockups/player-mobile.html

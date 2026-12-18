@@ -1,5 +1,5 @@
 diff --git a/resources/i18n/it.json b/resources/i18n/it.json
-index 6560435..aa317d1 100644
+index 6560435..8a9dcfd 100644
 --- a/resources/i18n/it.json
 +++ b/resources/i18n/it.json
 @@ -621,6 +621,7 @@
@@ -10,6 +10,22 @@ index 6560435..aa317d1 100644
                  "desktop_notifications": "Notifiche desktop",
                  "lastfmNotConfigured": "La chiave API di Last.fm non è configurata",
                  "lastfmScrobbling": "Esegui lo scrobbling tramite Last.fm",
+@@ -663,7 +664,14 @@
+             "orderLoop": "Ripeti",
+             "singleLoop": "Ripeti traccia",
+             "shufflePlay": "Casuale"
+-        }
++        },
++        "nowPlaying": "In riproduzione",
++        "nowPlayingFrom": "In riproduzione da",
++        "expand": "Apri il player",
++        "position": "Posizione",
++        "saveQueue": "Salva la coda",
++        "addToFavourites": "Aggiungi ai preferiti",
++        "removeFromFavourites": "Togli dai preferiti"
+     },
+     "about": {
+         "links": {
 diff --git a/ui/src/album/AlbumList.jsx b/ui/src/album/AlbumList.jsx
 index 81e4dcd..a80d018 100644
 --- a/ui/src/album/AlbumList.jsx
@@ -39,8 +55,1374 @@ index 81e4dcd..a80d018 100644
      if (isResourceDefaultView(type)) {
        return <Redirect to={`/${type}`} />
      }
+diff --git a/ui/src/audioplayer/MobilePlayer.jsx b/ui/src/audioplayer/MobilePlayer.jsx
+new file mode 100644
+index 0000000..11c1a6f
+--- /dev/null
++++ b/ui/src/audioplayer/MobilePlayer.jsx
+@@ -0,0 +1,1116 @@
++// [Byloth patch] Player mobile "a isola": una sola barra di vetro che si trasforma nello schermo intero seguendo il
++// dito, swipe con anteprima del brano vicino, sfondo coi colori della copertina.
++// La libreria navidrome-music-player resta il motore (audio, coda, scrobble, MediaSession, scorciatoie): qui si
++// disegna solo l'interfaccia e la si comanda tramite l'istanza audio arricchita (playByIndex, togglePlay).
++// Progetto e valori: theme/docs/03-design-system.md §Player mobile; stili: theme/src/byloth/stylesheet.js §9.
++import React, {
++  useCallback,
++  useEffect,
++  useLayoutEffect,
++  useMemo,
++  useRef,
++  useState,
++} from 'react'
++import { useDispatch, useSelector } from 'react-redux'
++import { useGetOne, useTranslate } from 'react-admin'
++import { useHistory } from 'react-router-dom'
++import FavoriteIcon from '@material-ui/icons/Favorite'
++import FavoriteBorderIcon from '@material-ui/icons/FavoriteBorder'
++import PlayArrowIcon from '@material-ui/icons/PlayArrow'
++import PauseIcon from '@material-ui/icons/Pause'
++import SkipNextIcon from '@material-ui/icons/SkipNext'
++import SkipPreviousIcon from '@material-ui/icons/SkipPrevious'
++import ExpandMoreIcon from '@material-ui/icons/ExpandMore'
++import QueueMusicIcon from '@material-ui/icons/QueueMusic'
++import SubjectIcon from '@material-ui/icons/Subject'
++import RepeatIcon from '@material-ui/icons/Repeat'
++import RepeatOneIcon from '@material-ui/icons/RepeatOne'
++import ShuffleIcon from '@material-ui/icons/Shuffle'
++import ArrowRightAltIcon from '@material-ui/icons/ArrowRightAlt'
++import { RiSaveLine } from 'react-icons/ri'
++import { useToggleLove } from '../common'
++import { openSaveQueueDialog } from '../actions'
++import subsonic from '../subsonic'
++import config from '../config'
++import {
++  cachedPalette,
++  coverPalette,
++  gradientCss,
++  readMode,
++} from './mobilePlayerColors'
++
++// Valori scelti dall'utente provando la maquette (theme/mockups/player-mobile.html)
++const TUNE = {
++  threshold: 0.35, // frazione del percorso oltre la quale il rilascio conferma
++  flick: 0.5, // px/ms: un colpo rapido conferma anche se corto
++  stiffness: 380,
++  damping: 0.8, // < 1: un piccolo rimbalzo
++  rubber: 0.25, // resistenza a inizio/fine coda
++  axisLock: 8, // px prima di decidere l'asse del gesto
++  jumpMs: 200, // salto della barra di avanzamento
++  gradMs: 450, // dissolvenza dello sfondo senza anteprima
++  restartAfter: 3, // s: oltre, ⏮ ricomincia il brano
++}
++const LIB = '.react-jinke-music-player-mobile'
++const R0 = 14 // raggio dell'isola ridotta (radius-lg)
++const MODE_ICON = {
++  order: ArrowRightAltIcon,
++  orderLoop: RepeatIcon,
++  singleLoop: RepeatOneIcon,
++  shufflePlay: ShuffleIcon,
++}
++
++const clamp = (x, a, b) => Math.min(b, Math.max(a, x))
++const lerp = (a, b, f) => a + (b - a) * f
++const fmt = (s) =>
++  Number.isFinite(s) && s >= 0
++    ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
++    : '0:00'
++const reducedMotion = () =>
++  window.matchMedia('(prefers-reduced-motion: reduce)').matches
++const smallCover = (item) => item?.cover
++const bigCover = (item) =>
++  item && !item.isRadio && item.song
++    ? subsonic.getCoverArtUrl(
++        {
++          id: item.trackId,
++          updatedAt: item.song.updatedAt,
++          album: item.song.album,
++        },
++        600,
++      )
++    : item?.cover
++// comandi della UI mobile della libreria (nascosta ma montata): coda, testi, modalità
++const libClick = (sel) => {
++  const el = document.querySelector(sel)
++  if (el) return el.click()
++  // libreria ridotta a icona (es. prima di passare a un tema Byloth): riaprirla, poi riprovare
++  document
++    .querySelector('.react-jinke-music-player .music-player-controller')
++    ?.click()
++  setTimeout(() => document.querySelector(sel)?.click(), 50)
++}
++
++/** Cuoricino di un brano: appartiene al suo posto e scorre con il titolo. */
++const SlotLove = ({ item, current }) => {
++  const translate = useTranslate()
++  const enabled = !!item?.trackId && !item.isRadio
++  const { data } = useGetOne('song', item?.trackId, { enabled })
++  const [toggleLove, loading] = useToggleLove('song', data)
++  if (!config.enableFavourites || !enabled) return <span className="by-mp-lv" />
++  const loved = !!data?.starred
++  return (
++    <button
++      type="button"
++      className={`by-mp-bi by-mp-lv${loved ? ' on' : ''}`}
++      tabIndex={current ? 0 : -1}
++      aria-pressed={loved}
++      aria-label={translate(
++        loved ? 'player.removeFromFavourites' : 'player.addToFavourites',
++      )}
++      disabled={!data || loading}
++      onClick={(e) => {
++        e.stopPropagation()
++        toggleLove()
++      }}
++    >
++      {loved ? <FavoriteIcon /> : <FavoriteBorderIcon />}
++    </button>
++  )
++}
++
++const Titles = ({ item }) => (
++  <div className="by-mp-titles">
++    <div className="by-mp-t">{item.name}</div>
++    <div className="by-mp-s">{item.singer || item.song?.artist}</div>
++  </div>
++)
++
++export const MobilePlayer = ({ audio }) => {
++  const translate = useTranslate()
++  const dispatch = useDispatch()
++  const history = useHistory()
++  const player = useSelector((state) => state.player)
++  const queue = player.queue
++  const mode = player.mode || 'order'
++  const reduxIdx = useMemo(() => {
++    const i = queue.findIndex((x) => x.uuid === player.current?.uuid)
++    if (i >= 0) return i
++    return clamp(player.savedPlayIndex || 0, 0, queue.length - 1)
++  }, [queue, player.current, player.savedPlayIndex])
++  const reduxItem = queue[reduxIdx]
++
++  // brano mostrato (può precedere Redux durante un cambio) e vicino temporaneo per i cambi esterni
++  const [view, setView] = useState({ item: reduxItem, over: null })
++  const [open, setOpen] = useState(false)
++  const [paused, setPaused] = useState(audio ? audio.paused : true)
++
++  const root = useRef()
++  const mini = useRef()
++  const mstrip = useRef()
++  const full = useRef()
++  const stage = useRef()
++  const istrip = useRef()
++  const fly = useRef()
++  const gradWrap = useRef()
++  const gA = useRef()
++  const gB = useRef()
++  const mline = useRef()
++  const frail = useRef()
++  const ftrk = useRef()
++  const fhdl = useRef()
++  const fcur = useRef()
++  const fdur = useRef()
++  const albumLink = useRef()
++
++  // stato dei gesti e delle animazioni: fuori da React, aggiornato a ogni fotogramma
++  const S = useRef({
++    p: 0,
++    dx: 0,
++    ctx: 'mini',
++    G: null,
++    anim: 0,
++    H: 0,
++    MT: 0,
++    MB: 0,
++    WC: 0,
++    FR: null,
++    pending: null,
++    extern: null,
++    forceNext: null,
++    afterClose: null,
++    gradTok: 0,
++    mode: null,
++  })
++  const shuf = useRef({ up: [], hist: [] }) // casuale: prossimi estratti in anticipo e cronologia (uuid)
++
++  const posOf = useCallback(
++    (uuid) => queue.findIndex((x) => x.uuid === uuid),
++    [queue],
++  )
++
++  // vicini del brano mostrato: d = -2…2
++  const nbs = useMemo(() => {
++    const out = {}
++    const cur = view.item
++    if (!cur) return out
++    const p = posOf(cur.uuid)
++    if (mode === 'shufflePlay' && p >= 0) {
++      const s = shuf.current
++      s.up = s.up.filter((u) => u !== cur.uuid && posOf(u) >= 0)
++      let guard = 0
++      while (
++        s.up.length < 2 &&
++        queue.length > s.up.length + 1 &&
++        guard++ < 50
++      ) {
++        const c = queue[Math.floor(Math.random() * queue.length)]
++        if (c.uuid !== cur.uuid && !s.up.includes(c.uuid)) s.up.push(c.uuid)
++      }
++      s.hist = s.hist.filter((u) => posOf(u) >= 0)
++    }
++    for (const d of [-2, -1, 1, 2]) {
++      let it = null
++      if (view.over) {
++        if (view.over.d === d) it = view.over.item
++        else if (Math.sign(d) === Math.sign(view.over.d)) it = null
++      }
++      if (
++        !it &&
++        !(view.over && Math.sign(d) === Math.sign(view.over.d)) &&
++        p >= 0
++      ) {
++        if (mode === 'shufflePlay') {
++          const s = shuf.current
++          const u = d > 0 ? s.up[d - 1] : s.hist[s.hist.length + d]
++          it = u ? queue[posOf(u)] : null
++        } else {
++          let q = p + d
++          if (q < 0 || q >= queue.length)
++            q =
++              mode === 'orderLoop' && queue.length > 2
++                ? (q + queue.length * 2) % queue.length
++                : -1
++          it = q >= 0 ? queue[q] : null
++        }
++      }
++      out[d] = it || null
++    }
++    return out
++  }, [view, queue, mode, posOf])
++
++  const live = useRef({})
++  live.current = { nbs, view, queue, mode, posOf }
++
++  /* ── sfondo ─────────────────────────────────────────────── */
++  const themeMode = () =>
++    root.current &&
++    readMode(
++      document.body,
++      root.current.querySelector('.by-mp-s') || root.current,
++    )
++  const setGrad = useCallback((item, fade) => {
++    const s = S.current
++    const tok = ++s.gradTok
++    const src = smallCover(item)
++    const apply = (pal) => {
++      if (tok !== s.gradTok || !gA.current) return
++      const css = gradientCss(pal, s.mode || themeMode())
++      const A = gA.current
++      const B = gB.current
++      if (!fade || reducedMotion()) {
++        A.style.transition = B.style.transition = 'none'
++        A.style.background = css
++        A.style.opacity = 1
++        B.style.opacity = 0
++        return
++      }
++      B.style.transition = 'none'
++      B.style.background = css
++      B.style.opacity = 0
++      B.getBoundingClientRect()
++      A.style.transition = B.style.transition = `opacity ${TUNE.gradMs}ms ease`
++      A.style.opacity = 0
++      B.style.opacity = 1
++      setTimeout(() => {
++        if (tok !== s.gradTok) return
++        A.style.transition = B.style.transition = 'none'
++        A.style.background = css
++        A.style.opacity = 1
++        B.style.opacity = 0
++      }, TUNE.gradMs + 20)
++    }
++    const c = cachedPalette(src)
++    if (c !== undefined) apply(c)
++    else coverPalette(src).then(apply)
++  }, [])
++  const previewGrad = (item, f) => {
++    const A = gA.current
++    const B = gB.current
++    A.style.transition = B.style.transition = 'none'
++    if (!item) {
++      B.style.opacity = 0
++      A.style.opacity = 1
++      return
++    }
++    const show = (pal) => {
++      if (S.current.dx === 0) return
++      B.style.background = gradientCss(pal, S.current.mode || themeMode())
++      B.style.opacity = f
++      A.style.opacity = 1 - f
++    }
++    const c = cachedPalette(smallCover(item))
++    if (c !== undefined) show(c)
++    else coverPalette(smallCover(item)).then(show)
++  }
++
++  /* ── posizioni orizzontali (swipe) ──────────────────────── */
++  const stepX = () =>
++    S.current.ctx === 'full'
++      ? S.current.WC + 24
++      : mstrip.current?.clientWidth || 1
++  const setDx = useCallback((d) => {
++    const s = S.current
++    s.dx = d
++    if (!mstrip.current) return
++    const inFull = s.ctx === 'full'
++    const step = stepX()
++    const f = d / step
++    const w = mstrip.current.clientWidth
++    const fs = s.WC + 24
++    const wi = istrip.current.clientWidth
++    for (const el of mstrip.current.children)
++      el.style.transform = `translate3d(${+el.dataset.d * w + (inFull ? 0 : d)}px,0,0)`
++    for (const el of stage.current.children)
++      el.style.transform = `translate3d(${+el.dataset.d * fs + (inFull ? d : 0)}px,0,0)`
++    for (const el of istrip.current.children)
++      el.style.transform = `translate3d(${(+el.dataset.d + (inFull ? f : 0)) * wi}px,0,0)`
++    if (inFull && d)
++      previewGrad(live.current.nbs[d < 0 ? 1 : -1], Math.min(1, Math.abs(f)))
++    else if (gB.current && gB.current.style.transition === 'none') {
++      gB.current.style.opacity = 0
++      gA.current.style.opacity = 1
++    }
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [])
++
++  /* ── apertura: l'isola passa dalla barra allo schermo intero ── */
++  const measureFly = () => {
++    const s = S.current
++    const a = root.current.getBoundingClientRect()
++    const m = mstrip.current.querySelector('[data-d="0"] img')
++    const f = stage.current.querySelector('[data-d="0"]')
++    if (!m || !f) {
++      s.FR = null
++      return
++    }
++    const mr = m.getBoundingClientRect()
++    const fr = f.getBoundingClientRect()
++    const top = lerp(s.MT, 0, s.p)
++    s.FR = {
++      mx: mr.left - a.left,
++      my: mr.top - a.top - (top - s.MT),
++      ms: mr.width,
++      fx: fr.left - a.left,
++      fy: fr.top - a.top - (reducedMotion() ? 0 : top),
++    }
++  }
++  const setP = useCallback((p) => {
++    const s = S.current
++    s.p = p
++    if (!root.current) return
++    const rm = reducedMotion()
++    const top = lerp(s.MT, 0, p)
++    const side = lerp(8, 0, p)
++    root.current.style.clipPath = `inset(${top}px ${side}px ${lerp(s.MB, 0, p)}px ${side}px round ${lerp(R0, 0, p)}px)`
++    root.current.classList.toggle('by-mp-moving', p > 0 && p < 1)
++    gradWrap.current.style.opacity = clamp((p - 0.15) / 0.6, 0, 1)
++    mini.current.style.opacity = clamp(1 - p * 3, 0, 1)
++    mini.current.style.transform = `translate3d(0,${top - s.MT}px,0)`
++    mini.current.style.visibility = p >= 1 ? 'hidden' : ''
++    full.current.style.opacity = clamp((p - 0.35) / 0.5, 0, 1)
++    full.current.style.transform = rm ? 'none' : `translate3d(0,${top}px,0)`
++    full.current.style.visibility = p <= 0 ? 'hidden' : 'visible'
++    full.current.style.pointerEvents = p < 0.7 ? 'none' : ''
++    mini.current.style.pointerEvents = p > 0.3 ? 'none' : ''
++    const FR = s.FR
++    const mc = mstrip.current.querySelector('[data-d="0"] img')
++    const fc = stage.current.querySelector('[data-d="0"]')
++    const fl = fly.current
++    if (!rm && FR && p > 0.001 && p < 0.999) {
++      const e = 1 - (1 - p) ** 1.6
++      const size = lerp(FR.ms, s.WC, e)
++      const k = size / s.WC
++      fl.style.display = 'block'
++      fl.style.width = fl.style.height = `${s.WC}px`
++      fl.style.borderRadius = `${lerp(6, 16, e) / k}px`
++      fl.style.transform = `translate3d(${lerp(FR.mx, FR.fx, e)}px,${top + lerp(FR.my - s.MT, FR.fy, e)}px,0) scale(${k})`
++      if (mc) mc.style.visibility = 'hidden'
++      if (fc) fc.style.visibility = 'hidden'
++    } else {
++      fl.style.display = 'none'
++      if (mc) mc.style.visibility = ''
++      if (fc) fc.style.visibility = ''
++    }
++  }, [])
++
++  /* ── molla ──────────────────────────────────────────────── */
++  const stopAnim = () => {
++    cancelAnimationFrame(S.current.anim)
++    S.current.anim = 0
++  }
++  const spring = (from, to, v0, set, done) => {
++    stopAnim()
++    const s = S.current
++    if (reducedMotion()) {
++      const t0 = performance.now()
++      const step = (now) => {
++        const f = Math.min(1, (now - t0) / 160)
++        set(lerp(from, to, f))
++        if (f < 1) s.anim = requestAnimationFrame(step)
++        else {
++          s.anim = 0
++          done && done()
++        }
++      }
++      s.anim = requestAnimationFrame(step)
++      return
++    }
++    let x = from
++    let v = v0 * 1000
++    let last = performance.now()
++    const k = TUNE.stiffness
++    const c = 2 * Math.sqrt(k) * TUNE.damping
++    const step = (now) => {
++      const dt = Math.min(32, now - last) / 1000
++      last = now
++      for (let i = 0; i < 4; i++) {
++        const acc = -k * (x - to) - c * v
++        v += (acc * dt) / 4
++        x += (v * dt) / 4
++      }
++      if (Math.abs(x - to) < 0.5 && Math.abs(v) < 30) {
++        s.anim = 0
++        set(to)
++        done && done()
++        return
++      }
++      set(x)
++      s.anim = requestAnimationFrame(step)
++    }
++    s.anim = requestAnimationFrame(step)
++  }
++
++  const settle = () => {
++    const s = S.current
++    const isOpen = s.p >= 0.5
++    s.ctx = isOpen ? 'full' : 'mini'
++    setDx(0)
++    setOpen(isOpen)
++    // tasto indietro: una voce di cronologia con lo stesso URL (il router di react-admin usa l'hash: non lo tocchiamo)
++    if (isOpen && !window.history.state?.bylothPlayer)
++      window.history.pushState(
++        { ...(window.history.state || {}), bylothPlayer: true },
++        '',
++      )
++    if (!isOpen && window.history.state?.bylothPlayer) window.history.back()
++  }
++  const animP = (target, v0 = 0) => {
++    const s = S.current
++    measureFly()
++    spring(
++      s.p * s.MT,
++      target * s.MT,
++      v0,
++      (px) => setP(clamp(px / s.MT, 0, 1)),
++      settle,
++    )
++  }
++
++  /* ── cambio di brano ────────────────────────────────────── */
++  const commit = (dir) => {
++    const { nbs: n, view: v, posOf: pos, mode: m } = live.current
++    const it = n[dir]
++    if (!it) return
++    if (m === 'shufflePlay') {
++      const sh = shuf.current
++      if (dir > 0) {
++        sh.hist.push(v.item.uuid)
++        sh.up = sh.up.filter((u) => u !== it.uuid)
++      } else {
++        sh.hist.pop()
++        sh.up.unshift(v.item.uuid)
++      }
++    }
++    const s = S.current
++    const previewed = s.ctx === 'full' && +gB.current.style.opacity > 0.95
++    s.pending = it.uuid
++    setTimeout(() => {
++      if (s.pending === it.uuid) s.pending = null
++    }, 4000)
++    setGrad(it, !previewed)
++    setView({ item: it, over: null })
++    const idx = pos(it.uuid)
++    if (idx >= 0) audio?.playByIndex?.(idx)
++  }
++  const slide = (dir, v0 = 0) => {
++    if (!live.current.nbs[dir]) return
++    spring(S.current.dx, -dir * stepX(), v0, setDx, () => commit(dir))
++  }
++
++  // cambi decisi dalla libreria (fine brano, tasti, MediaSession, coda): il nuovo brano entra come vicino e scorre
++  useEffect(() => {
++    const s = S.current
++    if (!reduxItem) return
++    if (s.pending) {
++      if (reduxItem.uuid === s.pending) s.pending = null
++      return
++    }
++    const cur = live.current.view.item
++    if (cur && reduxItem.uuid === cur.uuid) return
++    // casuale a fine brano: parte il brano già mostrato in anteprima, non un'altra estrazione della libreria
++    if (
++      s.forceNext &&
++      reduxItem.uuid !== s.forceNext &&
++      posOf(s.forceNext) >= 0
++    ) {
++      const forced = s.forceNext
++      s.forceNext = null
++      audio?.playByIndex?.(posOf(forced))
++      return
++    }
++    s.forceNext = null
++    // stesso brano con una nuova identità (coda ricaricata): nessuno scorrimento
++    const same =
++      !cur ||
++      (posOf(cur.uuid) < 0 && reduxItem.trackId === cur.trackId) ||
++      (reduxItem.trackId === cur.trackId && reduxIdx === posOf(cur.uuid))
++    if (same || s.G || s.anim || document.hidden) {
++      stopAnim()
++      setGrad(reduxItem, false)
++      setView({ item: reduxItem, over: null })
++      return
++    }
++    const dir = live.current.nbs[-1]?.uuid === reduxItem.uuid ? -1 : 1
++    if (live.current.mode === 'shufflePlay') {
++      const sh = shuf.current
++      if (dir > 0) {
++        sh.hist.push(cur.uuid)
++        sh.up = sh.up.filter((u) => u !== reduxItem.uuid)
++      } else sh.hist.pop()
++    }
++    s.extern = dir
++    setView({ item: cur, over: { d: dir, item: reduxItem } })
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [reduxItem?.uuid])
++
++  // dopo ogni render: posti riallineati prima del disegno; poi l'eventuale scorrimento per un cambio esterno
++  useLayoutEffect(() => {
++    const s = S.current
++    setDx(s.anim || s.G ? s.dx : 0)
++    if (s.extern != null && view.over) {
++      const dir = s.extern
++      const target = view.over.item
++      s.extern = null
++      const previewedNeeded = s.ctx === 'full'
++      spring(0, -dir * stepX(), 0, setDx, () => {
++        const previewed = previewedNeeded && +gB.current.style.opacity > 0.95
++        setGrad(target, !previewed)
++        setView({ item: target, over: null })
++      })
++    }
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [view])
++
++  /* ── gesti ──────────────────────────────────────────────── */
++  const onDown = (e) => {
++    const s = S.current
++    if (e.button > 0 || s.G) return
++    if (e.target.closest('button, .by-mp-rail')) return
++    const where = e.currentTarget.dataset.area
++    if (where !== 'mini' && s.p < 0.5) return
++    stopAnim()
++    s.G = {
++      where,
++      id: e.pointerId,
++      x0: e.clientX,
++      y0: e.clientY,
++      axis: null,
++      smp: [[e.timeStamp, e.clientX, e.clientY]],
++      p0: s.p,
++      dx0: s.dx,
++      moved: false,
++    }
++    e.currentTarget.setPointerCapture?.(e.pointerId)
++    if (s.p > 0 && s.p < 1) {
++      s.G.axis = 'y'
++      measureFly()
++    } else if (s.dx) s.G.axis = 'x'
++  }
++  const onMove = (e) => {
++    const s = S.current
++    const G = s.G
++    if (!G || e.pointerId !== G.id) return
++    const dx = e.clientX - G.x0
++    const dy = e.clientY - G.y0
++    G.smp.push([e.timeStamp, e.clientX, e.clientY])
++    while (G.smp.length > 2 && e.timeStamp - G.smp[0][0] > 100) G.smp.shift()
++    if (!G.axis) {
++      if (Math.hypot(dx, dy) < TUNE.axisLock) return
++      G.axis =
++        Math.abs(dy) > Math.abs(dx) ? 'y' : G.where === 'head' ? 'none' : 'x'
++      if (G.axis === 'y') measureFly()
++    }
++    G.moved = true
++    s.draggedAt = Date.now() // un trascinamento partito dal nome dell'album non è un clic sul link
++    if (G.axis === 'y') setP(clamp(G.p0 - dy / s.MT, 0, 1))
++    else if (G.axis === 'x') {
++      let d = G.dx0 + dx
++      if (!live.current.nbs[d < 0 ? 1 : -1]) d *= TUNE.rubber
++      setDx(d)
++    }
++  }
++  const onUp = (e) => {
++    const s = S.current
++    const G = s.G
++    if (!G || e.pointerId !== G.id) return
++    s.G = null
++    const a = G.smp[0]
++    const b = G.smp[G.smp.length - 1]
++    const dt = Math.max(1, b[0] - a[0])
++    const vx = (b[1] - a[1]) / dt
++    const vy = (b[2] - a[2]) / dt
++    if (e.type === 'pointercancel' && !G.axis) return
++    if (!G.axis || !G.moved) {
++      if (G.where === 'mini' && e.type !== 'pointercancel') animP(1)
++      else if (s.dx) spring(s.dx, 0, 0, setDx)
++      return
++    }
++    if (G.axis === 'y') {
++      let target
++      if (Math.abs(vy) > TUNE.flick) target = vy < 0 ? 1 : 0
++      else if (G.p0 >= 0.5) target = s.p > 1 - TUNE.threshold ? 1 : 0
++      else target = s.p > TUNE.threshold ? 1 : 0
++      animP(target, -vy)
++    } else if (G.axis === 'x') {
++      const d = s.dx
++      const dir = d < 0 ? 1 : -1
++      const ok =
++        !!live.current.nbs[dir] &&
++        (Math.abs(d) > TUNE.threshold * stepX() ||
++          (Math.abs(vx) > TUNE.flick && Math.sign(vx) === Math.sign(d)))
++      if (ok) slide(dir, vx)
++      else spring(d, 0, vx, setDx)
++    }
++  }
++  const gestureProps = (area) => ({
++    'data-area': area,
++    onPointerDown: onDown,
++    onPointerMove: onMove,
++    onPointerUp: onUp,
++    onPointerCancel: onUp,
++  })
++
++  /* ── avanzamento: segue il tempo, scorre in 200 ms nei salti ── */
++  const prog = useRef({
++    shown: 0,
++    target: 0,
++    from: 0,
++    t0: 0,
++    raf: 0,
++    lastT: 0,
++    sec: -1,
++    scrub: false,
++    uuid: null,
++  })
++  const drawProg = (f) => {
++    const x = clamp(f, 0, 1)
++    if (mline.current) mline.current.style.transform = `scaleX(${x})`
++    if (ftrk.current) ftrk.current.style.transform = `scaleX(${x})`
++    if (fhdl.current && frail.current)
++      fhdl.current.style.transform = `translateX(${x * frail.current.clientWidth}px)`
++  }
++  const duration = () => {
++    const d = audio?.duration
++    return Number.isFinite(d) && d > 0 ? d : view.item?.duration || 0
++  }
++  const progFrame = useCallback(() => {
++    const pr = prog.current
++    pr.raf = 0
++    if (!audio) return
++    const d = duration()
++    const t = audio.currentTime || 0
++    const f = d ? t / d : 0
++    const uuid = live.current.view.item?.uuid
++    const jump = !pr.scrub && (uuid !== pr.uuid || Math.abs(t - pr.lastT) > 1.5)
++    pr.uuid = uuid
++    pr.lastT = t
++    const now = performance.now()
++    if (jump && !reducedMotion()) {
++      pr.from = pr.shown
++      pr.t0 = now
++    }
++    pr.target = f
++    if (pr.t0 && now - pr.t0 < TUNE.jumpMs) {
++      const k = (now - pr.t0) / TUNE.jumpMs
++      pr.shown = pr.from + (f - pr.from) * (1 - (1 - k) ** 3)
++    } else {
++      pr.t0 = 0
++      pr.shown = f
++    }
++    drawProg(pr.shown)
++    const sec = Math.floor(t)
++    if (sec !== pr.sec && fcur.current) {
++      pr.sec = sec
++      fcur.current.textContent = fmt(t)
++    }
++    if (fdur.current) fdur.current.textContent = fmt(d)
++    if (!audio.paused || pr.t0) pr.raf = requestAnimationFrame(progFrame)
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [audio, view])
++  const kickProg = useCallback(() => {
++    if (!prog.current.raf) prog.current.raf = requestAnimationFrame(progFrame)
++  }, [progFrame])
++  useEffect(() => {
++    kickProg()
++  }, [kickProg, view])
++
++  const seekAt = (e) => {
++    const r = frail.current.getBoundingClientRect()
++    const d = duration()
++    if (!audio || !d) return
++    audio.currentTime = clamp((e.clientX - r.left) / r.width, 0, 1) * d
++    kickProg()
++  }
++
++  /* ── eventi dell'audio ──────────────────────────────────── */
++  useEffect(() => {
++    if (!audio) return undefined
++    const onPlay = () => {
++      setPaused(false)
++      kickProg()
++    }
++    const onPause = () => {
++      setPaused(true)
++      kickProg()
++    }
++    const onEnded = () => {
++      // la libreria in casuale estrarrebbe un altro brano: parte quello già mostrato
++      if (live.current.mode === 'shufflePlay') {
++        const u = shuf.current.up[0]
++        S.current.forceNext = u || null
++      }
++    }
++    setPaused(audio.paused)
++    audio.addEventListener('play', onPlay)
++    audio.addEventListener('pause', onPause)
++    audio.addEventListener('seeked', kickProg)
++    audio.addEventListener('timeupdate', kickProg)
++    audio.addEventListener('loadedmetadata', kickProg)
++    audio.addEventListener('ended', onEnded)
++    return () => {
++      audio.removeEventListener('play', onPlay)
++      audio.removeEventListener('pause', onPause)
++      audio.removeEventListener('seeked', kickProg)
++      audio.removeEventListener('timeupdate', kickProg)
++      audio.removeEventListener('loadedmetadata', kickProg)
++      audio.removeEventListener('ended', onEnded)
++    }
++  }, [audio, kickProg])
++
++  /* ── misure, tasto indietro, classe sul body ────────────── */
++  const measure = useCallback(() => {
++    const s = S.current
++    if (!root.current) return
++    s.H = root.current.clientHeight
++    s.MT = mini.current.offsetTop
++    s.MB = s.H - s.MT - mini.current.offsetHeight
++    const w = root.current.clientWidth
++    s.WC = Math.round(Math.min(w - 48, s.H * 0.44, 400))
++    root.current.style.setProperty('--by-mp-wc', `${s.WC}px`)
++    s.mode = readMode(
++      document.body,
++      root.current.querySelector('.by-mp-s') || root.current,
++    )
++    requestAnimationFrame(() => {
++      if (!stage.current || !root.current) return
++      const st = stage.current
++      root.current.style.setProperty(
++        '--by-mp-gy',
++        `${((st.offsetTop + s.WC / 2) / s.H) * 100}%`,
++      )
++    })
++  }, [])
++  useLayoutEffect(() => {
++    document.body.classList.add('by-mp-on')
++    measure()
++    setP(0)
++    setDx(0)
++    if (view.item) setGrad(view.item, false)
++    const onResize = () => {
++      measure()
++      setP(S.current.p)
++      setDx(0)
++    }
++    const onPop = () => {
++      const s = S.current
++      if (window.history.state?.bylothPlayer) return
++      if (s.afterClose) {
++        const path = s.afterClose
++        s.afterClose = null
++        history.push(path)
++      }
++      if (s.p > 0.5 && !s.G) animP(0)
++    }
++    // il tema cambia il colore del testo: rileggerlo per i limiti di contrasto dello sfondo
++    // (solo il foglio del tema, scritto da themes/useCurrentTheme: il <title> e i fogli JSS cambiano di continuo e non
++    // devono interrompere la dissolvenza dello sfondo)
++    const THEME_CSS = 'nd-player-style-override'
++    const isStyle = (n) =>
++      n && (n.id === THEME_CSS || n.parentNode?.id === THEME_CSS)
++    const mo = new MutationObserver((muts) => {
++      if (
++        !muts.some(
++          (m) =>
++            isStyle(m.target) ||
++            [...m.addedNodes, ...m.removedNodes].some(isStyle),
++        )
++      )
++        return
++      S.current.mode = null
++      requestAnimationFrame(() => {
++        measure()
++        if (live.current.view.item) setGrad(live.current.view.item, false)
++      })
++    })
++    mo.observe(document.head, {
++      childList: true,
++      subtree: true,
++      characterData: true,
++    })
++    window.addEventListener('resize', onResize)
++    window.addEventListener('popstate', onPop)
++    return () => {
++      document.body.classList.remove('by-mp-on')
++      window.removeEventListener('resize', onResize)
++      window.removeEventListener('popstate', onPop)
++      mo.disconnect()
++      stopAnim()
++      cancelAnimationFrame(prog.current.raf)
++      if (window.history.state?.bylothPlayer) window.history.back()
++    }
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [])
++
++  useEffect(() => {
++    if (open)
++      root.current
++        ?.querySelector('.by-mp-close')
++        ?.focus({ preventScroll: true })
++  }, [open])
++
++  if (!view.item) return null
++  const cur = view.item
++  const ModeIcon = MODE_ICON[mode] || ArrowRightAltIcon
++  const isRadio = !!cur.isRadio
++
++  // posti: copertine ±2 (quella che entra dal bordo è già al suo posto), titoli e cuori ±1; chiave = brano,
++  // così React riusa gli stessi elementi (niente immagini ricaricate al cambio)
++  const slotList = (ds) => {
++    const seen = new Set()
++    return ds
++      .map((d) => ({ d, item: d === 0 ? cur : nbs[d] }))
++      .filter((x) => x.item)
++      .map((x) => {
++        const dup = seen.has(x.item.uuid)
++        seen.add(x.item.uuid)
++        return { ...x, key: dup ? `${x.item.uuid}:${x.d}` : x.item.uuid }
++      })
++  }
++  const go = (dir) => () => slide(dir)
++  const onPrev = () => {
++    if (audio && audio.currentTime > TUNE.restartAfter) {
++      audio.currentTime = 0
++      kickProg()
++    } else if (nbs[-1]) slide(-1)
++    else if (audio) audio.currentTime = 0
++  }
++  const toAlbum = (e) => {
++    e.preventDefault()
++    if (Date.now() - (S.current.draggedAt || 0) < 400) return
++    const id = cur.song?.albumId
++    if (!id) return
++    S.current.afterClose = `/album/${id}/show`
++    animP(0)
++  }
++  const playLabel = translate(
++    paused ? 'player.clickToPlayText' : 'player.clickToPauseText',
++  )
++  const PlayIcon = paused ? PlayArrowIcon : PauseIcon
++
++  return (
++    <div className="by-mp" ref={root}>
++      <div className="by-mp-grads" ref={gradWrap} aria-hidden="true">
++        <div className="by-mp-grad" ref={gA} />
++        <div className="by-mp-grad by-mp-grad-b" ref={gB} />
++      </div>
++
++      <div
++        className="by-mp-mini"
++        ref={mini}
++        role="region"
++        aria-label={translate('player.nowPlaying')}
++        inert={open ? '' : undefined}
++        {...gestureProps('mini')}
++      >
++        <div className="by-mp-mline">
++          <i ref={mline} />
++        </div>
++        <div
++          className="by-mp-mstrip"
++          ref={mstrip}
++          role="button"
++          tabIndex={0}
++          aria-label={translate('player.expand')}
++          onKeyDown={(e) => {
++            if (e.key === 'Enter' || e.key === ' ') {
++              e.preventDefault()
++              animP(1)
++            }
++          }}
++        >
++          {slotList([-1, 0, 1]).map(({ d, item, key }) => (
++            <div className="by-mp-ms" data-d={d} key={key}>
++              <img src={smallCover(item)} alt="" draggable="false" />
++              <Titles item={item} />
++              <SlotLove item={item} current={d === 0} />
++            </div>
++          ))}
++        </div>
++        <button
++          type="button"
++          className="by-mp-pp"
++          aria-label={playLabel}
++          onClick={() => audio?.togglePlay?.()}
++        >
++          <PlayIcon />
++        </button>
++      </div>
++
++      <div
++        className="by-mp-full"
++        ref={full}
++        role="dialog"
++        aria-modal="true"
++        aria-label={translate('player.nowPlaying')}
++        aria-hidden={!open}
++        inert={open ? undefined : ''}
++        onKeyDown={(e) => {
++          if (e.key === 'Escape') animP(0)
++        }}
++      >
++        <div className="by-mp-head" {...gestureProps('head')}>
++          <button
++            type="button"
++            className="by-mp-bi by-mp-close"
++            aria-label={translate('player.toggleMiniModeText')}
++            onClick={() => animP(0)}
++          >
++            <ExpandMoreIcon />
++          </button>
++          <div className="by-mp-from">
++            <small>{translate('player.nowPlayingFrom')}</small>
++            {cur.song?.albumId ? (
++              <a
++                ref={albumLink}
++                href={`#/album/${cur.song.albumId}/show`}
++                onClick={toAlbum}
++              >
++                {cur.song?.album}
++              </a>
++            ) : (
++              <span>{cur.song?.album || cur.name}</span>
++            )}
++          </div>
++          <span className="by-mp-bi" aria-hidden="true" />
++        </div>
++        <div className="by-mp-stage" ref={stage} {...gestureProps('stage')}>
++          {slotList([-2, -1, 0, 1, 2]).map(({ d, item, key }) => (
++            <img
++              className="by-mp-fc"
++              data-d={d}
++              key={key}
++              src={bigCover(item)}
++              alt={d === 0 ? item.song?.album || '' : ''}
++              draggable="false"
++            />
++          ))}
++        </div>
++        <div className="by-mp-istrip" ref={istrip} {...gestureProps('info')}>
++          {slotList([-1, 0, 1]).map(({ d, item, key }) => (
++            <div className="by-mp-ii" data-d={d} key={key}>
++              <Titles item={item} />
++              <SlotLove item={item} current={d === 0} />
++            </div>
++          ))}
++        </div>
++        <div className={`by-mp-prog${isRadio ? ' by-mp-radio' : ''}`}>
++          <div
++            className="by-mp-rail"
++            ref={frail}
++            role="slider"
++            tabIndex={0}
++            aria-label={translate('player.position')}
++            aria-valuemin={0}
++            aria-valuemax={Math.round(duration())}
++            aria-valuenow={Math.round(audio?.currentTime || 0)}
++            onPointerDown={(e) => {
++              e.currentTarget.setPointerCapture?.(e.pointerId)
++              prog.current.scrub = false
++              seekAt(e)
++            }}
++            onPointerMove={(e) => {
++              if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
++                prog.current.scrub = true
++                seekAt(e)
++              }
++            }}
++            onPointerUp={() => {
++              prog.current.scrub = false
++            }}
++            onKeyDown={(e) => {
++              if (!audio) return
++              if (e.key === 'ArrowRight')
++                audio.currentTime = Math.min(duration(), audio.currentTime + 5)
++              else if (e.key === 'ArrowLeft')
++                audio.currentTime = Math.max(0, audio.currentTime - 5)
++              else return
++              e.preventDefault()
++              kickProg()
++            }}
++          >
++            <i ref={ftrk} />
++            <b ref={fhdl} />
++          </div>
++          <div className="by-mp-times">
++            <span ref={fcur}>0:00</span>
++            <span ref={fdur}>0:00</span>
++          </div>
++        </div>
++        <div className="by-mp-ctrl">
++          <button
++            type="button"
++            className={`by-mp-bi${mode !== 'order' ? ' on' : ''}`}
++            aria-label={translate(`player.playModeText.${mode}`)}
++            title={translate(`player.playModeText.${mode}`)}
++            onClick={() => libClick(`${LIB} .loop-btn`)}
++          >
++            <ModeIcon />
++          </button>
++          <button
++            type="button"
++            className="by-mp-bi by-mp-big"
++            aria-label={translate('player.previousTrackText')}
++            onClick={onPrev}
++          >
++            <SkipPreviousIcon />
++          </button>
++          <button
++            type="button"
++            className="by-mp-pp by-mp-pp-big"
++            aria-label={playLabel}
++            onClick={() => audio?.togglePlay?.()}
++          >
++            <PlayIcon />
++          </button>
++          <button
++            type="button"
++            className="by-mp-bi by-mp-big"
++            aria-label={translate('player.nextTrackText')}
++            disabled={!nbs[1]}
++            onClick={go(1)}
++          >
++            <SkipNextIcon />
++          </button>
++          <button
++            type="button"
++            className="by-mp-bi"
++            aria-label={translate('player.playListsText')}
++            onClick={() => libClick(`${LIB}-operation .items > li:last-child`)}
++          >
++            <QueueMusicIcon />
++          </button>
++        </div>
++        <div className="by-mp-ops">
++          <button
++            type="button"
++            className="by-mp-bi"
++            aria-label={translate('player.toggleLyricText')}
++            onClick={() => libClick(`${LIB} .lyric-btn`)}
++          >
++            <SubjectIcon />
++          </button>
++          <button
++            type="button"
++            className="by-mp-bi"
++            aria-label={translate('player.saveQueue')}
++            disabled={isRadio}
++            onClick={() => dispatch(openSaveQueueDialog())}
++          >
++            <RiSaveLine />
++          </button>
++        </div>
++      </div>
++
++      <img
++        className="by-mp-fly"
++        ref={fly}
++        src={bigCover(cur)}
++        alt=""
++        aria-hidden="true"
++      />
++    </div>
++  )
++}
++
++export default MobilePlayer
+diff --git a/ui/src/audioplayer/Player.jsx b/ui/src/audioplayer/Player.jsx
+index f89ac55..e0d0d16 100644
+--- a/ui/src/audioplayer/Player.jsx
++++ b/ui/src/audioplayer/Player.jsx
+@@ -27,6 +27,7 @@ import {
+   syncQueue,
+ } from '../actions'
+ import PlayerToolbar from './PlayerToolbar'
++import { MobilePlayer } from './MobilePlayer' // [Byloth patch]
+ import { sendNotification } from '../utils'
+ import subsonic from '../subsonic'
+ import locale from './locale'
+@@ -49,6 +50,11 @@ const Player = () => {
+   const stoppedRef = useRef(false)
+   const [audioInstance, setAudioInstance] = useState(null)
+   const isDesktop = useMediaQuery('(min-width:810px)')
++  // [Byloth patch] con i temi Byloth, sugli schermi in cui la libreria usa la sua UI mobile, il player è il nostro
++  const isLibMobile = useMediaQuery(
++    '(max-width: 768px) and (orientation: portrait)',
++  )
++  const bylothMobile = !!theme.byloth && isLibMobile
+   const isMobilePlayer =
+     /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+       navigator.userAgent,
+@@ -214,7 +220,7 @@ const Player = () => {
+       showDownload: false,
+       showLyric: true,
+       showReload: false,
+-      toggleMode: !isDesktop,
++      toggleMode: !isDesktop && !bylothMobile, // [Byloth patch] niente disco ridotto: riduce il nostro player
+       glassBg: false,
+       showThemeSwitch: false,
+       showMediaSession: true,
+@@ -235,7 +241,14 @@ const Player = () => {
+       locale: locale(translate),
+       sortableOptions: { delay: 200, delayOnTouchOnly: true },
+     }),
+-    [gainInfo, isDesktop, playerTheme, translate, playerState.mode],
++    [
++      gainInfo,
++      isDesktop,
++      bylothMobile,
++      playerTheme,
++      translate,
++      playerState.mode,
++    ],
+   )
+ 
+   const options = useMemo(() => {
+@@ -472,6 +485,8 @@ const Player = () => {
+         onBeforeDestroy={onBeforeDestroy}
+         getAudioInstance={setAudioInstance}
+       />
++      {/* [Byloth patch] */}
++      {visible && bylothMobile && <MobilePlayer audio={audioInstance} />}
+       <GlobalHotKeys handlers={handlers} keyMap={keyMap} allowChanges />
+     </ThemeProvider>
+   )
+diff --git a/ui/src/audioplayer/mobilePlayerColors.js b/ui/src/audioplayer/mobilePlayerColors.js
+new file mode 100644
+index 0000000..6ee5169
+--- /dev/null
++++ b/ui/src/audioplayer/mobilePlayerColors.js
+@@ -0,0 +1,180 @@
++// [Byloth patch] Colori dello sfondo del player mobile, presi dalla copertina.
++// Due colori dominanti (k-means su una miniatura 24x24), poi limitati in luminosità finché il testo secondario
++// del tema resta leggibile (WCAG AA, 4,5:1). Le copertine arrivano dallo stesso dominio: il canvas non è "sporco".
++
++const cache = new Map()
++let canvas = null
++
++const loadImage = (src) =>
++  new Promise((resolve) => {
++    const img = new Image()
++    img.onload = () => resolve(img)
++    img.onerror = () => resolve(null)
++    img.src = src
++  })
++
++const extract = (img) => {
++  if (!canvas) canvas = document.createElement('canvas')
++  canvas.width = canvas.height = 24
++  const ctx = canvas.getContext('2d', { willReadFrequently: true })
++  ctx.drawImage(img, 0, 0, 24, 24)
++  const d = ctx.getImageData(0, 0, 24, 24).data
++  const pts = []
++  for (let i = 0; i < d.length; i += 4) {
++    const r = d[i]
++    const g = d[i + 1]
++    const b = d[i + 2]
++    const mx = Math.max(r, g, b)
++    const mn = Math.min(r, g, b)
++    if (mx < 30 || mn > 230) continue // quasi nero / quasi bianco: non danno colore
++    pts.push([r, g, b, (mx - mn) / 255 + 0.12]) // peso: saturazione
++  }
++  if (pts.length < 24) {
++    const s = [0, 0, 0]
++    for (let i = 0; i < d.length; i += 4) {
++      s[0] += d[i]
++      s[1] += d[i + 1]
++      s[2] += d[i + 2]
++    }
++    const n = d.length / 4
++    const avg = s.map((x) => x / n)
++    return [avg, avg]
++  }
++  pts.sort((a, b) => b[3] - a[3])
++  let C = [0, 1, 2].map((k) =>
++    pts[Math.floor((k * (pts.length - 1)) / 2)].slice(0, 3),
++  )
++  let W = []
++  for (let it = 0; it < 8; it++) {
++    const acc = C.map(() => [0, 0, 0, 0])
++    for (const p of pts) {
++      let bi = 0
++      let bd = Infinity
++      C.forEach((c, k) => {
++        const dd = (c[0] - p[0]) ** 2 + (c[1] - p[1]) ** 2 + (c[2] - p[2]) ** 2
++        if (dd < bd) {
++          bd = dd
++          bi = k
++        }
++      })
++      const a = acc[bi]
++      a[0] += p[0] * p[3]
++      a[1] += p[1] * p[3]
++      a[2] += p[2] * p[3]
++      a[3] += p[3]
++    }
++    C = acc.map((a, k) =>
++      a[3] ? [a[0] / a[3], a[1] / a[3], a[2] / a[3]] : C[k],
++    )
++    W = acc.map((a) => a[3])
++  }
++  const order = [0, 1, 2].sort((a, b) => W[b] - W[a])
++  const c1 = C[order[0]]
++  const c2 =
++    order
++      .slice(1)
++      .map((k) => C[k])
++      .find((c) => Math.hypot(c[0] - c1[0], c[1] - c1[1], c[2] - c1[2]) > 40) ||
++    c1
++  return [c1, c2]
++}
++
++/** Tavolozza grezza già calcolata (o undefined): serve per gli scambi sincroni, senza fotogrammi intermedi. */
++export const cachedPalette = (src) => cache.get(src)
++
++/** Tavolozza grezza [c1, c2] della copertina, o null se non leggibile. */
++export const coverPalette = async (src) => {
++  if (!src) return null
++  if (cache.has(src)) return cache.get(src)
++  const img = await loadImage(src)
++  let out = null
++  try {
++    out = img ? extract(img) : null
++  } catch (e) {
++    out = null
++  }
++  cache.set(src, out)
++  return out
++}
++
++const lin = (v) => {
++  const x = v / 255
++  return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
++}
++const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
++export const contrast = (a, b) => {
++  const x = lum(a)
++  const y = lum(b)
++  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
++}
++
++const rgb2hsl = ([r0, g0, b0]) => {
++  const r = r0 / 255
++  const g = g0 / 255
++  const b = b0 / 255
++  const mx = Math.max(r, g, b)
++  const mn = Math.min(r, g, b)
++  let h = 0
++  let s = 0
++  const l = (mx + mn) / 2
++  if (mx !== mn) {
++    const d = mx - mn
++    s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn)
++    if (mx === r) h = (g - b) / d + (g < b ? 6 : 0)
++    else if (mx === g) h = (b - r) / d + 2
++    else h = (r - g) / d + 4
++    h /= 6
++  }
++  return [h, s, l]
++}
++const hsl2rgb = ([h, s, l]) => {
++  const f = (n) => {
++    const k = (n + h * 12) % 12
++    const a = s * Math.min(l, 1 - l)
++    return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))
++  }
++  return [f(0), f(8), f(4)]
++}
++
++const parseRgb = (css) => {
++  const m = (css || '').match(/[\d.]+/g)
++  return m ? m.slice(0, 3).map(Number) : [128, 128, 128]
++}
++
++/** Modalità del tema corrente: scuro/chiaro e colore del testo secondario (dal DOM, già risolto). */
++export const readMode = (bgEl, textEl) => ({
++  dark: lum(parseRgb(getComputedStyle(bgEl).backgroundColor)) < 0.2,
++  text2: parseRgb(getComputedStyle(textEl).color),
++})
++
++export const fitColor = (c, mode) => {
++  let [h, s, l] = rgb2hsl(c)
++  if (mode.dark) {
++    s = Math.min(s, 0.75)
++    l = Math.min(0.4, Math.max(0.14, l))
++    for (
++      let i = 0;
++      i < 30 && contrast(hsl2rgb([h, s, l]), mode.text2) < 4.5;
++      i++
++    )
++      l -= 0.015
++  } else {
++    s = Math.min(s, 0.6)
++    l = Math.min(0.92, Math.max(0.78, l))
++    for (
++      let i = 0;
++      i < 30 && contrast(hsl2rgb([h, s, l]), mode.text2) < 4.5;
++      i++
++    )
++      l += 0.01
++  }
++  return hsl2rgb([h, s, l]).map(Math.round)
++}
++
++/** Gradiente radiale centrato sotto la copertina (--by-mp-gy), dai due colori della copertina. */
++export const gradientCss = (pal, mode) => {
++  if (!pal || !mode)
++    return 'radial-gradient(120% 60% at 50% var(--by-mp-gy, 40%), var(--by-accent-soft), transparent 80%)'
++  const [a, b] = pal.map((c) => fitColor(c, mode))
++  return `radial-gradient(130% 62% at 50% var(--by-mp-gy, 40%), rgb(${a}) 0%, rgba(${b},.85) 48%, rgba(${b},0) 100%)`
++}
 diff --git a/ui/src/i18n/en.json b/ui/src/i18n/en.json
-index f2077b6..3f3e350 100644
+index f2077b6..ec5e6bd 100644
 --- a/ui/src/i18n/en.json
 +++ b/ui/src/i18n/en.json
 @@ -684,6 +684,7 @@
@@ -51,6 +1433,22 @@ index f2077b6..3f3e350 100644
          "desktop_notifications": "Desktop Notifications",
          "lastfmNotConfigured": "Last.fm API-Key is not configured",
          "lastfmScrobbling": "Scrobble to Last.fm",
+@@ -726,7 +727,14 @@
+       "orderLoop": "Repeat",
+       "singleLoop": "Repeat One",
+       "shufflePlay": "Shuffle"
+-    }
++    },
++    "nowPlaying": "Now playing",
++    "nowPlayingFrom": "Playing from",
++    "expand": "Open the player",
++    "position": "Position",
++    "saveQueue": "Save queue",
++    "addToFavourites": "Add to favourites",
++    "removeFromFavourites": "Remove from favourites"
+   },
+   "about": {
+     "links": {
 diff --git a/ui/src/layout/Menu.jsx b/ui/src/layout/Menu.jsx
 index 45f40b2..06ad175 100644
 --- a/ui/src/layout/Menu.jsx

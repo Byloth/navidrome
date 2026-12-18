@@ -42,6 +42,7 @@ export function createBylothTheme({ mode = 'dark', accent = 'blue', neutral = 'i
 
   return {
     themeName: name,
+    byloth: true, // la patch a Navidrome attiva il player mobile Byloth solo con questi temi (audioplayer/Player.jsx)
     palette: {
       type: mode,
       // MUI fa calcoli sui colori (contrasti, alpha): qui servono valori reali, dagli stessi token.

@@ -1,5 +1,6 @@
 // Test nati dalla quinta segnalazione dell'utente (2026-12-09): scrollbar di Info → Configurazione, spinner del player.
 import { test, expect, BASE, settle } from './fixtures.mjs'
+import { api } from '../tools/lib.mjs'
 import { resolve } from '../src/byloth/tokens.js'
 import { CURRENT } from './fixtures.mjs'
 
@@ -134,4 +135,23 @@ test('barra in alto: l\'anello di "Attività" durante una scansione è centrato 
   expect(Math.abs(g.ring.x - g.button.x), JSON.stringify(g)).toBeLessThanOrEqual(1)
   expect(Math.abs(g.ring.y - g.button.y), JSON.stringify(g)).toBeLessThanOrEqual(1)
   expect(g.color).toBe(rgb(resolve('accent', CURRENT)))
+})
+
+test('album multi-disco: la miniatura del disco ha respiro (40 px, 8 px sopra e sotto) come gli avatar', async ({ page }) => {
+  await page.goto(`${BASE}/#/album`)
+  await settle(page)
+  const list = await api(page, '/api/album?_start=0&_end=2000&_sort=name&_order=ASC')
+  const multi = list.find((a) => a.maxDiscNumber > 1 || (a.discs && Object.keys(a.discs).length > 1))
+  test.skip(!multi, 'nessun album multi-disco nella libreria di prova')
+  await page.goto(`${BASE}/#/album/${multi.id}/show`)
+  await settle(page)
+  const cell = page.locator('td[colspan]:has(> h6 > img)').first()
+  await expect(cell).toBeVisible()
+  const g = await cell.evaluate((td) => {
+    const img = td.querySelector('img'), a = td.getBoundingClientRect(), b = img.getBoundingClientRect()
+    return { w: b.width, h: b.height, top: b.top - a.top, bottom: a.bottom - b.bottom, radius: getComputedStyle(img).borderTopLeftRadius }
+  })
+  expect(g.w).toBe(40); expect(g.h).toBe(40)
+  expect(g.top).toBeGreaterThanOrEqual(7); expect(g.bottom).toBeGreaterThanOrEqual(7)
+  expect(parseFloat(g.radius)).toBeGreaterThan(0)
 })

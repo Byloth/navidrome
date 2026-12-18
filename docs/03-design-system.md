@@ -251,3 +251,59 @@ Contrasti verificati da `tools/contrast.mjs` (eseguito dai test).
   `scrollbar`, `text-shadow`, `switch-*`. Nessun colore grezzo resta fuori da `tokens.js`.
 - **Player**: usa sempre le classi "dark" del pacchetto (già sovrascritte); i colori arrivano dai token in tutte le
   modalità.
+
+## 13. Player mobile (patch, dal 2026-12-13)
+
+Sugli schermi in cui la libreria del player usa la sua interfaccia mobile (`max-width: 768px`, verticale) e con un
+tema Byloth, il disco girevole trascinabile della libreria è sostituito da un player nostro
+(`ui/src/audioplayer/MobilePlayer.jsx` nella patch, stili in `stylesheet.js` §9). La libreria resta il motore:
+audio, coda, scrobble, MediaSession, scorciatoie, pannello della coda e testi. Maquette approvata:
+`mockups/player-mobile.html`.
+
+- **Isola unica**: un solo riquadro di vetro (`glass-overlay` + blur) passa con continuità dalla barra (8 px dai lati e
+  dal fondo, 64 px, `radius-lg`) allo schermo intero. La forma è un `clip-path` interpolato, che ritaglia anche i
+  clic: fuori dall'isola la pagina resta cliccabile.
+  - Il contenuto della barra sale col bordo e sfuma.
+  - Il contenuto del player scorre col bordo, ritagliato dall'isola.
+  - La copertina vola dalla miniatura alla grande, ancorata al bordo superiore.
+- **Barra ridotta**: copertina 44, titolo e artista, cuoricino, Play/Pausa (cerchio d'accento da 40), linea
+  d'avanzamento da 2 px in alto. Tocco o Invio aprono il player.
+- **Gesti**: seguono il dito (Pointer Events; durante il gesto solo trasformazioni e opacità).
+  - L'asse si decide dopo 8 px.
+  - Al rilascio il gesto si completa se supera il **35%** del percorso o con un colpo rapido oltre **0,5 px/ms**,
+    altrimenti torna indietro con una molla (rigidità 380, smorzamento 0,8: un piccolo rimbalzo).
+  - Verticale: dalla barra o, a schermo intero, dalla copertina, dal titolo e dall'intestazione.
+  - Orizzontale: anteprima del brano vicino. Il brano attuale continua a suonare finché il cambio non è confermato.
+  - Inizio e fine coda: resistenza ×0,25.
+- **Nastro dei brani**:
+  - copertine su 5 posti (±2): quella che entra dal bordo è già pronta;
+  - titolo e cuoricino su 3 posti, a tutta larghezza, in modo che escano dal bordo vero dello schermo;
+  - ogni brano ha il suo cuoricino;
+  - gli elementi si riusano per brano (chiave = brano): niente immagini ricaricate al cambio.
+- **Vicini**: in ordine ±1; "ripeti la coda" con giro; in casuale il successivo è estratto in anticipo, quindi
+  l'anteprima è il brano che partirà (anche a fine brano), e il precedente viene da una cronologia locale.
+- **Cambi decisi altrove** (fine brano, MediaSession, coda): il nuovo brano entra come vicino e scorre come uno swipe.
+  Una coda ricaricata con lo stesso brano non scorre.
+- **Sfondo**: gradiente radiale centrato sotto la copertina, con i due colori dominanti della copertina (k-means su
+  24×24), limitati finché `text-secondary` resta a 4,5:1 (AA).
+  - Durante lo swipe: dissolvenza incrociata proporzionale.
+  - Senza anteprima: 450 ms.
+  - A cambio confermato lo scambio avviene in un colpo solo, senza fotogrammi intermedi.
+- **Barra di avanzamento**: segue il tempo a ogni fotogramma. Nei salti (tocco, cambio di brano) scorre in
+  **200 ms** (`dur-base`, ease-out); trascinando segue il dito.
+  - Riportato su desktop: transizione su traccia e maniglia di `rc-slider`, disattivata durante il trascinamento.
+- **Schermo intero**:
+  - intestazione: riduci, "In riproduzione da" con link all'album;
+  - copertina;
+  - titolo e cuoricino;
+  - avanzamento e tempi;
+  - controlli: modalità (ciclo della libreria), ⏮ (oltre 3 s ricomincia il brano), Play/Pausa da 64, ⏭, coda;
+  - sotto: testi e salva coda.
+- **Sistema**:
+  - il tasto indietro chiude: voce di cronologia con lo stesso URL, perché l'hash di react-admin non va toccato;
+  - Esc chiude;
+  - il fuoco va su "riduci" all'apertura;
+  - con "riduci movimento" le molle diventano transizioni di 160 ms e i salti della barra sono istantanei.
+- Con gli altri temi di Navidrome resta il player originale della libreria.
+- **Test**: `tests/mobile-player.spec.mjs` copre gesti, anteprima, cuoricino, fine brano, assenza di salti dello sfondo,
+  axe, il tema non Byloth e la barra desktop animata.
