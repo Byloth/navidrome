@@ -13,6 +13,10 @@ fn main() {
         "save_server",
         "player_state",
         "player_cover",
+        "page_state",
+        "titlebar_ready",
+        "titlebar_action",
+        "titlebar_menu",
     ])))
     .expect("build di Tauri non riuscita");
 }

@@ -9,9 +9,15 @@ Apre il proprio server [Navidrome](https://www.navidrome.org/) in una finestra e
 - **Pagina del server**: si vede quella del server, quindi temi e aggiornamenti arrivano da lì. Funziona anche con un
   Navidrome non modificato.
 - **Controlli multimediali**: schermata di blocco, riquadro del volume e tasti della tastiera.
-- **Barra delle applicazioni** (Windows): precedente, play/pausa e successivo nell'anteprima della finestra.
+- **Barra delle applicazioni** (Windows): precedente, play/pausa e successivo al centro dell'anteprima della finestra,
+  cuoricino dei preferiti in fondo a destra.
 - **Discord**: titolo, artista, album e avanzamento mentre si ascolta **da quest'app**. In pausa lo stato si toglie.
-- **Area di notifica**: la X riduce l'app accanto all'orologio e la musica continua. "Esci" è nel menu dell'icona.
+- **Barra del titolo**: nostra, nei colori della pagina. A sinistra il menu dell'app (ricarica, cambia server,
+  informazioni), Indietro e Avanti; al centro il brano in corso; a destra riduci, ingrandisci e chiudi. La X chiude l'app
+  (niente icona accanto all'orologio). Su Windows 11 non c'è il riquadro delle disposizioni sul pulsante "ingrandisci".
+- **Avanti e indietro**: pulsanti nella barra, scorrimento orizzontale a due dita sul touchpad (verso destra Indietro, verso
+  sinistra Avanti, con un cerchio che segue le dita), tasti laterali del mouse e Alt+frecce. Lo scorrimento verticale resta
+  quello del motore web, con il suo effetto elastico.
 
 ## Compilare su Windows
 
@@ -66,7 +72,8 @@ Servono Rust, `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2
 | File | Cosa fa |
 |---|---|
 | `ui/` | pagina iniziale: chiede l'indirizzo del server |
-| `src-tauri/src/main.rs` | finestra, area di notifica, comandi dalla pagina |
+| `src-tauri/src/main.rs` | finestra (barra del titolo + pagina del server), comandi |
+| `ui/titlebar.*` | barra del titolo |
 | `src-tauri/src/bridge.js` | nella pagina del server: racconta cosa suona, esegue i comandi |
 | `src-tauri/src/media.rs` | controlli multimediali di Windows |
 | `src-tauri/src/taskbar.rs` | pulsanti nell'anteprima sulla barra delle applicazioni |
@@ -75,9 +82,12 @@ Servono Rust, `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2
 
 ### Sicurezza e dati
 
-- La pagina del server può usare **due soli comandi** dell'app: "questo è il brano" e "questa è la copertina".
+- La pagina del server può usare **tre soli comandi** dell'app: "questo è il brano", "questa è la copertina" e "si può
+  andare indietro/avanti, con questi colori". I comandi della finestra li ha solo la barra del titolo, che è una pagina
+  dell'app.
 - Nella finestra si naviga solo sul proprio server; gli altri collegamenti si aprono nel browser.
-- L'app non vede né salva le credenziali: restano nella sessione della pagina.
+- L'app non vede né salva le credenziali: restano nella sessione della pagina. Il cuoricino dell'anteprima chiama le API
+  del server dalla pagina stessa, con la sua sessione (senza cookie, così il server avvisa la pagina della modifica).
 - A Discord vanno titolo, artista, album e tempi. La copertina viene dal
   [Cover Art Archive](https://coverartarchive.org/) tramite l'ID MusicBrainz dell'album, mai dal proprio server: il suo
   indirizzo conterrebbe le credenziali. Può quindi essere diversa da quella in libreria; se manca, resta l'icona.

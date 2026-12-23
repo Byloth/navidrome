@@ -2047,7 +2047,7 @@ dependencies = [
 
 [[package]]
 name = "navidrome-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "discord-rich-presence",

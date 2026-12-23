@@ -10,21 +10,27 @@ mod player;
 #[cfg(windows)]
 mod taskbar;
 
-use config::Config;
 use discord::Presence;
-use player::{Command, Track};
+#[cfg(windows)]
+use player::Command;
+use player::Track;
+use serde::{Deserialize, Serialize};
 use std::{fs, sync::Mutex};
 use tauri::{
     ipc::CapabilityBuilder,
-    menu::{Menu, MenuItem, PredefinedMenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    webview::NewWindowResponse,
-    AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    webview::{NewWindowResponse, WebviewBuilder},
+    window::WindowBuilder,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl, WindowEvent,
 };
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
 
+/// La finestra e le sue due viste.
 const MAIN: &str = "main";
+const TITLEBAR: &str = "titlebar";
+const PAGE: &str = "page";
+/// Altezza della barra del titolo, in pixel logici (come in titlebar.css).
+const BAR_HEIGHT: f64 = 40.0;
 
 struct State {
     presence: Presence,
@@ -32,6 +38,25 @@ struct State {
     /// Copertina del brano in corso: chiave del brano e file.
     #[cfg_attr(not(windows), allow(dead_code))]
     cover: Mutex<Option<(String, std::path::PathBuf)>>,
+    /// Ultimo stato della pagina (Indietro/Avanti, colori), per la barra quando si apre dopo la pagina.
+    page: Mutex<Option<PageState>>,
+}
+
+/// Dove si trova la pagina e com'è colorata la sua barra in alto: la barra del titolo si intona.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PageState {
+    back: bool,
+    forward: bool,
+    /// Colori CSS letti dalla pagina (sfondo e testi della sua barra, accento).
+    colors: Option<std::collections::HashMap<String, String>>,
+}
+
+/// Cosa mostra la barra del titolo del brano in corso.
+#[derive(Debug, Clone, Serialize)]
+struct NowPlaying {
+    title: String,
+    artist: String,
+    paused: bool,
 }
 
 fn main() {
@@ -47,21 +72,26 @@ fn main() {
                 .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
                 .build(),
         )
-        .manage(State { presence: Presence::start(), track: Mutex::default(), cover: Mutex::default() })
-        .invoke_handler(tauri::generate_handler![save_server, player_state, player_cover])
-        .on_window_event(|window, event| {
-            // la X riduce nell'area di notifica: la musica continua. "Esci" è nel menu dell'icona
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
-            }
+        .manage(State {
+            presence: Presence::start(),
+            track: Mutex::default(),
+            cover: Mutex::default(),
+            page: Mutex::default(),
         })
-        .setup(|app| {
-            let app = app.handle();
-            open_window(app)?;
-            tray(app)?;
-            Ok(())
+        .invoke_handler(tauri::generate_handler![
+            save_server,
+            player_state,
+            player_cover,
+            page_state,
+            titlebar_ready,
+            titlebar_action,
+            titlebar_menu
+        ])
+        .on_menu_event(|app, event| {
+            let _ = titlebar_action(app.clone(), event.id().0.clone());
         })
+        // la X chiude l'app (decisione utente 2026-12-23: niente icona nell'area di notifica)
+        .setup(|app| Ok(open_window(app.handle())?))
         .run(tauri::generate_context!())
         .expect("avvio dell'app");
 }
@@ -76,15 +106,33 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
         None => WebviewUrl::App("index.html".into()),
     };
 
-    let (nav, popup) = (app.clone(), app.clone());
-    let builder = WebviewWindowBuilder::new(app, MAIN, start)
+    // Finestra senza la cornice di sistema: la barra del titolo è nostra (decisione utente 2026-12-23), con Indietro,
+    // Avanti e il brano in corso. Sono due viste nella stessa finestra: la barra (pagina locale, con i permessi per
+    // ridurre, ingrandire e chiudere) e sotto la pagina del server, che resta isolata come prima.
+    let window = WindowBuilder::new(app, MAIN)
         .title("Navidrome")
         .inner_size(1280.0, 800.0)
         .min_inner_size(380.0, 560.0)
-        .background_color(tauri::window::Color(11, 16, 24, 255))
+        .decorations(false)
+        .shadow(true)
+        .background_color(BACKGROUND)
+        .build()?;
+    let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
+
+    let bar = with_browser_args(
+        WebviewBuilder::new(TITLEBAR, WebviewUrl::App("titlebar.html".into())).background_color(BACKGROUND),
+    );
+    window.add_child(bar, LogicalPosition::new(0.0, 0.0), LogicalSize::new(size.width, BAR_HEIGHT))?;
+
+    let (nav, popup) = (app.clone(), app.clone());
+    let page = WebviewBuilder::new(PAGE, start)
+        .background_color(BACKGROUND)
         .initialization_script(include_str!("bridge.js"))
-        .on_document_title_changed(|window, title| {
-            let _ = window.set_title(if title.is_empty() { "Navidrome" } else { &title });
+        // Su Windows la finestra intercetta il trascinamento (per i file lasciati sopra di lei) e la pagina non riceve
+        // più il drag and drop HTML: servirebbe, per esempio, a riordinare i brani di una playlist.
+        .disable_drag_drop_handler()
+        .on_document_title_changed(|webview, title| {
+            let _ = webview.window().set_title(if title.is_empty() { "Navidrome" } else { &title });
         })
         // nella finestra resta solo il proprio server; tutto il resto si apre nel browser
         .on_navigation(move |url| {
@@ -98,16 +146,19 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
             open_external(&popup, &url);
             NewWindowResponse::Deny
         });
+    window.add_child(
+        with_browser_args(page),
+        LogicalPosition::new(0.0, BAR_HEIGHT),
+        LogicalSize::new(size.width, (size.height - BAR_HEIGHT).max(0.0)),
+    )?;
 
-    // Le prime tre sono quelle predefinite di Tauri, che altrimenti andrebbero perse. HardwareMediaKeyHandling spegne
-    // i controlli multimediali del motore web, che farebbero doppione coi nostri. L'ultima opzione serve ai comandi
-    // che arrivano da fuori (tastiera, schermata di blocco): per il browser non sono un clic sulla pagina.
-    #[cfg(windows)]
-    let builder = builder.additional_browser_args(
-        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling \
-         --autoplay-policy=no-user-gesture-required",
-    );
-    let window = builder.build()?;
+    // le due viste seguono la finestra: la barra resta alta BAR_HEIGHT, la pagina prende il resto
+    let resized = window.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }) {
+            layout(&resized);
+        }
+    });
 
     #[cfg(windows)]
     {
@@ -116,19 +167,46 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
         media::init(hwnd, move |c| send(&a, c));
         taskbar::init(hwnd, move |c| send(&b, c));
     }
-    let _ = window;
     Ok(())
 }
 
-/// La pagina del server può solo raccontare cosa suona: nient'altro dell'app le è accessibile.
+const BACKGROUND: tauri::window::Color = tauri::window::Color(11, 16, 24, 255);
+
+/// Le opzioni del motore web devono essere le stesse per tutte le viste: su Windows condividono lo stesso motore.
+fn with_browser_args(builder: WebviewBuilder<tauri::Wry>) -> WebviewBuilder<tauri::Wry> {
+    // Le prime tre sono quelle predefinite di Tauri, che altrimenti andrebbero perse. HardwareMediaKeyHandling spegne
+    // i controlli multimediali del motore web, che farebbero doppione coi nostri. L'ultima opzione serve ai comandi
+    // che arrivano da fuori (tastiera, schermata di blocco): per il browser non sono un clic sulla pagina.
+    #[cfg(windows)]
+    let builder = builder.additional_browser_args(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling \
+         --autoplay-policy=no-user-gesture-required",
+    );
+    builder
+}
+
+fn layout(window: &tauri::Window) {
+    let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else { return };
+    let size = size.to_logical::<f64>(scale);
+    if let Some(bar) = window.app_handle().get_webview(TITLEBAR) {
+        let _ = bar.set_size(LogicalSize::new(size.width, BAR_HEIGHT));
+    }
+    if let Some(page) = window.app_handle().get_webview(PAGE) {
+        let _ = page.set_position(LogicalPosition::new(0.0, BAR_HEIGHT));
+        let _ = page.set_size(LogicalSize::new(size.width, (size.height - BAR_HEIGHT).max(0.0)));
+    }
+}
+
+/// La pagina del server può solo raccontare cosa suona e dove si trova: nient'altro dell'app le è accessibile.
 fn allow_server(app: &AppHandle, server: &Url) -> tauri::Result<()> {
     app.add_capability(
         CapabilityBuilder::new("server")
             .local(false)
             .remote(format!("{}/*", server.origin().ascii_serialization()))
-            .window(MAIN)
+            .webview(PAGE)
             .permission("allow-player-state")
-            .permission("allow-player-cover"),
+            .permission("allow-player-cover")
+            .permission("allow-page-state"),
     )
 }
 
@@ -142,73 +220,20 @@ fn open_external(app: &AppHandle, url: &Url) {
     }
 }
 
+/// Esegue un comando nella pagina (dai controlli di Windows).
+#[cfg(windows)]
 fn send(app: &AppHandle, command: Command) {
-    if let Some(window) = app.get_webview_window(MAIN) {
-        let _ = window.eval(command.script());
+    if let Some(page) = app.get_webview(PAGE) {
+        let _ = page.eval(command.script());
     }
 }
 
 fn show(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(MAIN) {
+    if let Some(window) = app.get_window(MAIN) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
-}
-
-fn tray(app: &AppHandle) -> tauri::Result<()> {
-    let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
-    let separator = || PredefinedMenuItem::separator(app);
-    let menu = Menu::with_items(
-        app,
-        &[
-            &item("open", "Apri Navidrome")?,
-            &separator()?,
-            &item("toggle", "Riproduci / Pausa")?,
-            &item("previous", "Precedente")?,
-            &item("next", "Successivo")?,
-            &separator()?,
-            &item("reload", "Ricarica la pagina")?,
-            &item("server", "Cambia server…")?,
-            &separator()?,
-            &item("quit", "Esci")?,
-        ],
-    )?;
-    let mut builder = TrayIconBuilder::with_id("tray")
-        .tooltip("Navidrome")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => show(app),
-            "toggle" => send(app, Command::Toggle),
-            "previous" => send(app, Command::Previous),
-            "next" => send(app, Command::Next),
-            "reload" => {
-                if let Some(window) = app.get_webview_window(MAIN) {
-                    let _ = match config::load(app).server {
-                        Some(server) => window.navigate(server),
-                        None => window.reload(),
-                    };
-                }
-            }
-            "server" => {
-                if config::save(app, &Config::default()).is_ok() {
-                    app.restart();
-                }
-            }
-            "quit" => app.exit(0),
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                show(tray.app_handle());
-            }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
-    builder.build(app)?;
-    Ok(())
 }
 
 /// Dalla pagina iniziale: controlla che l'indirizzo sia davvero un Navidrome, lo ricorda e lo apre.
@@ -225,11 +250,11 @@ async fn save_server(app: AppHandle, address: String) -> Result<(), String> {
     if !body.contains("__APP_CONFIG__") {
         return Err("A questo indirizzo non c'è un server Navidrome.".into());
     }
-    config::save(&app, &Config { server: Some(server.clone()) })
+    config::save(&app, &config::Config { server: Some(server.clone()) })
         .map_err(|e| format!("Non riesco a salvare l'indirizzo ({e})."))?;
     allow_server(&app, &server).map_err(|e| e.to_string())?;
-    let window = app.get_webview_window(MAIN).ok_or("Finestra non trovata.")?;
-    window.navigate(server).map_err(|e| e.to_string())
+    let page = app.get_webview(PAGE).ok_or("Finestra non trovata.")?;
+    page.navigate(server).map_err(|e| e.to_string())
 }
 
 /// Cosa sta suonando (`None`: niente). Chiamato a ogni play, pausa, salto o cambio di brano.
@@ -242,6 +267,7 @@ fn player_state(app: AppHandle, state: tauri::State<'_, State>, track: Option<Tr
     state.presence.update(track.as_ref());
     current.clone_from(&track);
     drop(current);
+    let _ = app.emit_to(TITLEBAR, "now-playing", now_playing(track.as_ref()));
 
     #[cfg(windows)]
     {
@@ -305,4 +331,65 @@ fn cover_path(app: &AppHandle, key: &str) -> std::path::PathBuf {
         let _ = fs::write(&fallback, include_bytes!("../icons/128x128@2x.png"));
     }
     fallback
+}
+
+fn now_playing(track: Option<&Track>) -> Option<NowPlaying> {
+    track.map(|t| NowPlaying { title: t.title.clone(), artist: t.artist.clone(), paused: t.paused })
+}
+
+/// Dalla pagina del server: si può andare indietro o avanti? E i colori della sua barra.
+#[tauri::command]
+fn page_state(app: AppHandle, state: tauri::State<'_, State>, page: PageState) {
+    let _ = app.emit_to(TITLEBAR, "page", &page);
+    *state.page.lock().unwrap() = Some(page);
+}
+
+/// La barra del titolo si è aperta: le si manda quanto è già noto.
+#[tauri::command]
+fn titlebar_ready(state: tauri::State<'_, State>) -> (Option<PageState>, Option<NowPlaying>) {
+    (state.page.lock().unwrap().clone(), now_playing(state.track.lock().unwrap().as_ref()))
+}
+
+/// Pulsanti e menu della barra del titolo.
+#[tauri::command]
+fn titlebar_action(app: AppHandle, action: String) -> Result<(), String> {
+    let page = app.get_webview(PAGE).ok_or("Pagina non trovata.")?;
+    match action.as_str() {
+        "back" => page.eval("history.back()").map_err(|e| e.to_string()),
+        "forward" => page.eval("history.forward()").map_err(|e| e.to_string()),
+        "reload" => match config::load(&app).server {
+            Some(server) => page.navigate(server),
+            None => page.reload(),
+        }
+        .map_err(|e| e.to_string()),
+        "server" => {
+            config::save(&app, &config::Config::default()).map_err(|e| e.to_string())?;
+            app.restart()
+        }
+        "about" => {
+            let _ = app.opener().open_url("https://github.com/Byloth/navidrome", None::<&str>);
+            Ok(())
+        }
+        _ => Err("Azione sconosciuta.".into()),
+    }
+}
+
+/// Menu dell'app, aperto dalla barra del titolo sotto la sua icona (coordinate della barra, che sta in alto a sinistra).
+#[tauri::command]
+fn titlebar_menu(app: AppHandle, x: f64, y: f64) -> Result<(), String> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+    let item = |id: &str, text: &str, accel: Option<&str>| MenuItem::with_id(&app, id, text, true, accel);
+    let version = app.package_info().version.to_string();
+    let menu = Menu::with_items(
+        &app,
+        &[
+            &item("reload", "Ricarica la pagina", Some("F5")).map_err(|e| e.to_string())?,
+            &item("server", "Cambia server…", None).map_err(|e| e.to_string())?,
+            &PredefinedMenuItem::separator(&app).map_err(|e| e.to_string())?,
+            &item("about", &format!("Informazioni · v{version}"), None).map_err(|e| e.to_string())?,
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    let window = app.get_window(MAIN).ok_or("Finestra non trovata.")?;
+    window.popup_menu_at(&menu, LogicalPosition::new(x, y)).map_err(|e| e.to_string())
 }

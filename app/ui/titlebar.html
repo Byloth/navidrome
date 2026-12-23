@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <title>Barra del titolo</title>
+    <link rel="stylesheet" href="titlebar.css" />
+  </head>
+  <body>
+    <header id="bar" data-tauri-drag-region>
+      <nav class="left" aria-label="Navigazione">
+        <button id="app" class="tb app" type="button" aria-haspopup="menu" aria-label="Menu dell'app" title="Menu dell'app">
+          <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" class="disc"></circle><circle cx="12" cy="12" r="6.5" class="groove"></circle><circle cx="12" cy="12" r="2.6" class="hole"></circle></svg>
+          <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"></path></svg>
+        </button>
+        <span class="sep" aria-hidden="true"></span>
+        <button id="back" class="tb nav" type="button" aria-label="Indietro" title="Indietro (Alt+Freccia sinistra)" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"></path></svg>
+        </button>
+        <button id="forward" class="tb nav" type="button" aria-label="Avanti" title="Avanti (Alt+Freccia destra)" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"></path></svg>
+        </button>
+      </nav>
+      <div id="np" class="np" data-tauri-drag-region hidden aria-live="polite">
+        <span class="eq" data-tauri-drag-region aria-hidden="true"><i></i><i></i><i></i></span>
+        <span id="np-title" class="np-title" data-tauri-drag-region></span>
+        <span id="np-artist" class="np-artist" data-tauri-drag-region></span>
+      </div>
+      <div class="controls">
+        <button id="min" class="wc" type="button" aria-label="Riduci a icona" title="Riduci a icona">
+          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6.5h10"></path></svg>
+        </button>
+        <button id="max" class="wc" type="button" aria-label="Ingrandisci" title="Ingrandisci">
+          <svg class="i-max" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5"></rect></svg>
+          <svg class="i-restore" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="3.5" width="7" height="7" rx="1.2"></rect><path d="M3.5 3.5V2.7c0-.66.54-1.2 1.2-1.2h4.6c.66 0 1.2.54 1.2 1.2v4.6c0 .66-.54 1.2-1.2 1.2h-.8"></path></svg>
+        </button>
+        <button id="close" class="wc close" type="button" aria-label="Chiudi" title="Chiudi">
+          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1.5l9 9m0-9l-9 9"></path></svg>
+        </button>
+      </div>
+    </header>
+    <script src="titlebar.js"></script>
+  </body>
+</html>

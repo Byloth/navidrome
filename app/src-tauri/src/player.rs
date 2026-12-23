@@ -15,6 +15,9 @@ pub struct Track {
     pub paused: bool,
     pub mbz_album_id: Option<String>,
     pub mbz_release_group_id: Option<String>,
+    /// Tra i preferiti? `None` se non si può dire (radio, server che non risponde).
+    #[serde(default)]
+    pub starred: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -29,8 +32,11 @@ pub enum Command {
     Seek(f64),
     /// Spostamento relativo, in secondi.
     Skip(f64),
+    /// Aggiunge o toglie il brano in corso dai preferiti.
+    Love,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))] // i comandi arrivano solo dai controlli di Windows
 impl Command {
     /// La chiamata da eseguire nella pagina.
     pub fn script(self) -> String {
@@ -42,6 +48,7 @@ impl Command {
             Self::Next => "'next'".into(),
             Self::Seek(s) => format!("'seek', {s}"),
             Self::Skip(s) => format!("'skip', {s}"),
+            Self::Love => "'love'".into(),
         };
         format!("window.__navidromeApp?.command({args})")
     }
