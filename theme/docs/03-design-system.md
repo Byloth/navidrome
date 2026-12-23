@@ -307,3 +307,30 @@ audio, coda, scrobble, MediaSession, scorciatoie, pannello della coda e testi. M
 - Con gli altri temi di Navidrome resta il player originale della libreria.
 - **Test**: `tests/mobile-player.spec.mjs` copre gesti, anteprima, cuoricino, fine brano, assenza di salti dello sfondo,
   axe, il tema non Byloth e la barra desktop animata.
+
+## 14. Sesta revisione (2026-12-23)
+
+- **Pulsanti del player premuti uno alla volta**: precedente, play e successivo stanno in un unico gruppo della libreria;
+  l'effetto "premuto" (`scale(0.94)`) vale per il singolo pulsante, mai per il gruppo.
+- **Coda riordinabile** (patch `queueSortable.js`): al passaggio del mouse, al posto dell'icona di stato compare la maniglia
+  `drag_indicator` (60%); mentre si trascina, il posto d'arrivo è un segnaposto `accent-soft` con contorno `accent-soft-hover`
+  e la riga trascinata è sollevata (`surface-raised`, `shadow-3`). Le altre righe non reagiscono al puntatore finché si trascina.
+  Animazione di riordino 180 ms; con "riduci movimento" nessuna transizione.
+- **Clic destro** (patch `rightClickMenu.js`): stesso menu dei tre puntini, nel punto del clic. Come i menu del sistema si
+  apre sotto e a destra del puntatore, verso l'alto se il clic è sotto il 55% della finestra e verso sinistra se mancano 280 px.
+  Restano al browser: campi di testo, testo selezionato, Maiusc+clic destro, tocco lungo.
+- Test: `tests/review6.spec.mjs`.
+- **Coda condivisa con l'account** (patch `sharedQueue.js`): nessun elemento visivo nuovo; alla riapertura il player è in
+  pausa sul brano e al punto salvati.
+
+## 15. App desktop: barra del titolo e gesto (2026-12-23)
+
+Maquette approvata: artefatto "App desktop: barra del titolo e gesti" (copia locale `mockups/app-titlebar.dc.html`).
+- Barra alta 40 px, colori presi dalla barra in alto della pagina (opaca anche se quella è di vetro); finestra non attiva →
+  testi spenti, come le barre di sistema.
+- Sinistra: icona dell'app (menu nativo del sistema), separatore, Indietro/Avanti 32×32 (spenti al 38% quando non si può).
+- Centro della finestra: brano in corso in una pillola `state-hover`, con barre animate (ferme in pausa, nessuna animazione
+  con "riduci movimento"); sotto i 720 px resta solo il titolo, sotto i 520 px sparisce.
+- Destra: riduci, ingrandisci/ripristina, chiudi 46×40, chiudi rosso `#c42b1c` al passaggio (convenzione di Windows).
+- Gesto a due dita: cerchio di 44 px che entra dal bordo seguendo le dita (180 px di scorrimento per arrivare in fondo); a
+  fine corsa diventa d'accento e lasciando si naviga; la freccia ruota fino a puntare dove si andrà.

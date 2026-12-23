@@ -22,6 +22,10 @@ export const test = base.extend({
         window.__APP_CONFIG__ = cfg
         const s = JSON.parse(localStorage.getItem('state') || '{}')
         if (s.theme !== th) localStorage.setItem('state', JSON.stringify({ ...s, theme: th }))
+        // Coda condivisa (patch sharedQueue.js): ogni test parte dalla coda sua, non da quella salvata sul server dai test
+        // precedenti. Una "ultima modifica" locale nel futuro fa vincere sempre la coda del browser.
+        const q = JSON.parse(localStorage.getItem('byloth-queue') || '{}')
+        localStorage.setItem('byloth-queue', JSON.stringify({ ...q, at: 4102444800000 }))
       },
       [appConfig(), THEME],
     )

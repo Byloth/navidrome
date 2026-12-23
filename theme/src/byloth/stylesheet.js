@@ -17,6 +17,8 @@ const T = (props, dur = 'fast', ease = 'standard') =>
 const MATERIAL_ICON = (d) => `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='${d}'/></svg>")`
 const ICON_PLAY = MATERIAL_ICON('M8 5v14l11-7z')
 const ICON_PAUSE = MATERIAL_ICON('M6 19h4V5H6v14zm8-14v14h4V5h-4z')
+// drag_indicator di Material: maniglia del riordino della coda
+const ICON_DRAG = MATERIAL_ICON('M11 18c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2zm-2-8c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0-6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm6 4c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z')
 // tracciati react-icons del pacchetto del player: distinguono lo stato del bottone (FaPauseCircle vs FaPlayCircle)
 const PAUSE_SHOWN = `:has(path[d*='zm-16 328c'])`
 
@@ -440,7 +442,9 @@ ${PANEL} .player-content > li.item {
   transition: ${T('background-color, color, transform')};
 }
 ${PANEL} .player-content > .group:hover { background-color: ${v('state-hover')}; color: ${v('text')}; }
-${PANEL} .player-content > .group:active { background-color: ${v('state-active')}; transform: scale(0.94); }
+/* premuto: solo il pulsante sotto il dito. Il primo gruppo contiene precedente/play/successivo: non si rimpicciolisce
+   tutto insieme (ogni pulsante ha il suo :active qui sotto) */
+${PANEL} .player-content > .group:not(:first-child):active { background-color: ${v('state-active')}; transform: scale(0.94); }
 ${PANEL} .player-content > .group:first-child { border-radius: ${v('radius-pill')}; gap: ${v('space-1')}; padding: 0; }
 ${PANEL} .player-content > .group:first-child:hover { background: transparent; }
 ${PANEL} .player-content > .group:first-child .group {
@@ -448,6 +452,7 @@ ${PANEL} .player-content > .group:first-child .group {
   color: ${v('text-secondary')}; transition: ${T('background-color, color, transform')};
 }
 ${PANEL} .player-content > .group:first-child .group:hover { background-color: ${v('state-hover')}; color: ${v('text')}; }
+${PANEL} .player-content > .group:first-child .group:not(.play-btn):active { background-color: ${v('state-active')}; transform: scale(0.94); }
 ${PANEL} .player-content svg { font-size: 22px; }
 ${PANEL} .player-content .prev-audio svg,
 ${PANEL} .player-content .next-audio svg { font-size: 26px; }
@@ -574,6 +579,35 @@ ${P} .audio-lists-panel-content .audio-item:focus-within .player-delete { opacit
 ${P} .audio-lists-panel-content .audio-item .player-delete:hover svg { animation: none; color: ${v('danger')}; }
 ${P} .audio-lists-panel-content .no-data { color: ${v('text-muted')}; }
 ${P} .audio-lists-panel-sortable-highlight-bg { background-color: ${v('accent-soft-hover')} !important; }
+/* riordino trascinando (SortableJS in modalità "fallback", patch queueSortable.js): maniglia al passaggio del mouse nel
+   posto dell'icona di stato, segnaposto d'accento dove il brano cadrà, copia sollevata che segue il puntatore */
+${P} .audio-lists-panel-content .audio-item:not(.playing) .player-status { position: relative; }
+${P} .audio-lists-panel-content .audio-item:not(.playing) .player-status::before {
+  content: ''; position: absolute; inset: 0; margin: auto; width: 18px; height: 18px;
+  background-color: currentColor; opacity: 0; transition: ${T('opacity')};
+  -webkit-mask: ${ICON_DRAG} center / contain no-repeat; mask: ${ICON_DRAG} center / contain no-repeat;
+}
+${P} .audio-lists-panel-content .audio-item:not(.playing):hover .player-status::before { opacity: 0.6; }
+${P} .audio-lists-panel-content .audio-item.by-queue-ghost {
+  background-color: ${v('accent-soft')} !important; color: transparent !important;
+  box-shadow: inset 0 0 0 1px ${v('accent-soft-hover')};
+}
+${P} .audio-lists-panel-content .audio-item.by-queue-ghost > * { visibility: hidden; }
+${P} .audio-lists-panel-content .audio-item.by-queue-fallback {
+  opacity: 1 !important; cursor: grabbing;
+  background-color: ${v('surface-raised')} !important; color: ${v('text')} !important;
+  box-shadow: ${v('shadow-3')}, inset 0 0 0 1px ${v('border')};
+}
+${P} .audio-lists-panel-content .audio-item.by-queue-fallback .player-delete { opacity: 0; }
+/* mentre si trascina, le altre righe non reagiscono al passaggio del puntatore */
+${P} .audio-lists-panel-content-wrap:has(.by-queue-ghost) .audio-item:not(.playing):not(.by-queue-fallback):hover { background-color: transparent; color: ${v('text-secondary')}; }
+${P} .audio-lists-panel-content-wrap:has(.by-queue-ghost) .audio-item:hover .player-delete,
+${P} .audio-lists-panel-content-wrap:has(.by-queue-ghost) .audio-item:hover .player-status::before { opacity: 0; }
+${P} .audio-lists-panel-content-wrap:has(.by-queue-ghost),
+${P} .audio-lists-panel-content-wrap:has(.by-queue-ghost) * { cursor: grabbing !important; }
+@media (prefers-reduced-motion: reduce) {
+  ${P} .audio-lists-panel-content .audio-item { transition: none; }
+}
 
 /* testi sincronizzati */
 ${P} .music-player-lyric {

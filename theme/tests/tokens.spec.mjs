@@ -65,6 +65,7 @@ test('nessun colore o durata letterale fuori da tokens.js', () => {
     if (f.endsWith('tokens.js')) continue
     fs.readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
       const code = line.replace(/\/\/.*$/, '').replace(/\/\*.*?\*\//g, '')
+        .replace(/MATERIAL_ICON\('[^']*'\)/g, '') // tracciati SVG delle icone: "2s" lì non è una durata
       if (/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|\b\d+m?s\b(?!\w)/.test(code)) bad.push(`${path.basename(f)}:${i + 1}: ${line.trim()}`)
     })
   }

@@ -34,6 +34,28 @@ index 6560435..967bbec 100644
      },
      "about": {
          "links": {
+diff --git a/ui/src/actions/player.js b/ui/src/actions/player.js
+index 9056abe..c1686a0 100644
+--- a/ui/src/actions/player.js
++++ b/ui/src/actions/player.js
+@@ -9,6 +9,7 @@ export const PLAYER_SET_VOLUME = 'PLAYER_SET_VOLUME'
+ export const PLAYER_SET_MODE = 'PLAYER_SET_MODE'
+ export const TRANSCODING_SET_PROFILE = 'TRANSCODING_SET_PROFILE'
+ export const PLAYER_REFRESH_QUEUE = 'PLAYER_REFRESH_QUEUE'
++export const PLAYER_RESTORE_QUEUE = 'PLAYER_RESTORE_QUEUE' // [Byloth patch] coda condivisa
+ 
+ export const setTrack = (data) => ({
+   type: PLAYER_SET_TRACK,
+@@ -114,3 +115,9 @@ export const refreshQueue = (resolvedUrls) => ({
+   type: PLAYER_REFRESH_QUEUE,
+   data: resolvedUrls,
+ })
++
++// [Byloth patch] Coda salvata sul server (coda condivisa con l'account): si carica ferma, sul brano in corso
++export const restoreQueue = (songs, current) => ({
++  type: PLAYER_RESTORE_QUEUE,
++  data: { songs, current },
++})
 diff --git a/ui/src/album/AlbumList.jsx b/ui/src/album/AlbumList.jsx
 index 81e4dcd..a80d018 100644
 --- a/ui/src/album/AlbumList.jsx
@@ -1186,20 +1208,25 @@ index 0000000..11c1a6f
 +
 +export default MobilePlayer
 diff --git a/ui/src/audioplayer/Player.jsx b/ui/src/audioplayer/Player.jsx
-index f89ac55..e0d0d16 100644
+index f89ac55..4d92bae 100644
 --- a/ui/src/audioplayer/Player.jsx
 +++ b/ui/src/audioplayer/Player.jsx
-@@ -27,6 +27,7 @@ import {
+@@ -27,6 +27,9 @@ import {
    syncQueue,
  } from '../actions'
  import PlayerToolbar from './PlayerToolbar'
 +import { MobilePlayer } from './MobilePlayer' // [Byloth patch]
++import { ensureQueueSortable, queueSortableOptions } from './queueSortable' // [Byloth patch]
++import { useSharedQueue } from './sharedQueue' // [Byloth patch]
  import { sendNotification } from '../utils'
  import subsonic from '../subsonic'
  import locale from './locale'
-@@ -49,6 +50,11 @@ const Player = () => {
+@@ -48,7 +51,14 @@ const Player = () => {
+   const currentTrackIdRef = useRef(null)
    const stoppedRef = useRef(false)
    const [audioInstance, setAudioInstance] = useState(null)
++  const playerRef = useRef(null) // [Byloth patch] per riagganciare il riordino della coda
++  useSharedQueue(audioInstance) // [Byloth patch] coda condivisa con l'account
    const isDesktop = useMediaQuery('(min-width:810px)')
 +  // [Byloth patch] con i temi Byloth, sugli schermi in cui la libreria usa la sua UI mobile, il player è il nostro
 +  const isLibMobile = useMediaQuery(
@@ -1209,7 +1236,7 @@ index f89ac55..e0d0d16 100644
    const isMobilePlayer =
      /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
        navigator.userAgent,
-@@ -214,7 +220,7 @@ const Player = () => {
+@@ -214,7 +224,7 @@ const Player = () => {
        showDownload: false,
        showLyric: true,
        showReload: false,
@@ -1218,9 +1245,12 @@ index f89ac55..e0d0d16 100644
        glassBg: false,
        showThemeSwitch: false,
        showMediaSession: true,
-@@ -235,7 +241,14 @@ const Player = () => {
+@@ -233,9 +243,16 @@ const Player = () => {
+         />
+       ),
        locale: locale(translate),
-       sortableOptions: { delay: 200, delayOnTouchOnly: true },
+-      sortableOptions: { delay: 200, delayOnTouchOnly: true },
++      sortableOptions: queueSortableOptions, // [Byloth patch]
      }),
 -    [gainInfo, isDesktop, playerTheme, translate, playerState.mode],
 +    [
@@ -1234,9 +1264,14 @@ index f89ac55..e0d0d16 100644
    )
  
    const options = useMemo(() => {
-@@ -472,6 +485,8 @@ const Player = () => {
+@@ -471,7 +488,13 @@ const Player = () => {
+         onAudioError={onAudioError}
          onBeforeDestroy={onBeforeDestroy}
          getAudioInstance={setAudioInstance}
++        ref={playerRef} // [Byloth patch]
++        onAudioListsPanelChange={(open) =>
++          open && setTimeout(() => ensureQueueSortable(playerRef.current), 50)
++        } // [Byloth patch]
        />
 +      {/* [Byloth patch] */}
 +      {visible && bylothMobile && <MobilePlayer audio={audioInstance} />}
@@ -1429,6 +1464,450 @@ index 0000000..6ee5169
 +  const [a, b] = pal.map((c) => fitColor(c, mode))
 +  return `radial-gradient(130% 62% at 50% var(--by-mp-gy, 40%), rgb(${a}) 0%, rgba(${b},.85) 48%, rgba(${b},0) 100%)`
 +}
+diff --git a/ui/src/audioplayer/queueSortable.js b/ui/src/audioplayer/queueSortable.js
+new file mode 100644
+index 0000000..39c3e13
+--- /dev/null
++++ b/ui/src/audioplayer/queueSortable.js
+@@ -0,0 +1,33 @@
++// [Byloth patch] Riordino della coda trascinando i brani.
++// La libreria aggancia SortableJS all'elenco una volta sola, 200 ms dopo ogni cambio della coda: se in quel momento
++// l'elenco non è ancora nel DOM (succede, per esempio in Firefox), il trascinamento resta spento finché la coda non
++// cambia di nuovo. Lo riagganciamo a ogni apertura del pannello, quando l'elenco c'è di sicuro.
++const LIST = '.audio-lists-panel-content-wrap'
++
++/** SortableJS segna l'elemento con una proprietà `Sortable<numero>`. */
++const isAttached = (el) => Object.keys(el).some((k) => k.startsWith('Sortable'))
++
++export const ensureQueueSortable = (player) => {
++  const el = document.querySelector(LIST)
++  if (el && !isAttached(el)) player?.initSortableAudioLists?.()
++}
++
++/**
++ * Opzioni di SortableJS (si sommano a quelle della libreria).
++ * - forceFallback: trascinamento con gli eventi del mouse invece del drag and drop nativo, che è fragile in Firefox e
++ *   che nell'app per Windows può essere intercettato dalla finestra.
++ * - swap: false: il brano si inserisce dove lo si lascia (la libreria di serie scambia due brani).
++ * - fallbackTolerance: un clic con un piccolo tremolio resta un clic (fa partire il brano).
++ */
++export const queueSortableOptions = {
++  delay: 200,
++  delayOnTouchOnly: true,
++  forceFallback: true,
++  fallbackTolerance: 4,
++  swap: false,
++  animation: 180,
++  ghostClass: 'by-queue-ghost',
++  chosenClass: 'by-queue-chosen',
++  dragClass: 'by-queue-drag',
++  fallbackClass: 'by-queue-fallback',
++}
+diff --git a/ui/src/audioplayer/sharedQueue.js b/ui/src/audioplayer/sharedQueue.js
+new file mode 100644
+index 0000000..50e377a
+--- /dev/null
++++ b/ui/src/audioplayer/sharedQueue.js
+@@ -0,0 +1,226 @@
++// [Byloth patch] Coda condivisa con l'account (decisione utente 2026-12-23).
++// La coda, il brano in corso e il punto del brano si salvano sul server (API nativa /api/queue: è la stessa coda di
++// getPlayQueue/savePlayQueue delle app Subsonic). All'avvio vince la coda salvata più di recente, del server o di
++// questo browser; si riparte in pausa, dal punto in cui si era. I brani che non esistono più li toglie il server; se
++// manca proprio quello in corso, il server passa al successivo, dall'inizio.
++import { useEffect, useRef } from 'react'
++import { useDispatch, useSelector } from 'react-redux'
++import dataProvider from '../dataProvider'
++import { REST_URL } from '../consts'
++import { baseUrl } from '../utils'
++import { restoreQueue } from '../actions'
++
++const URL = `${REST_URL}/queue`
++const LOCAL = 'byloth-queue' // { at: ultima modifica della coda qui, trackId, position (ms) }
++const SAVE_DELAY = 1000
++const POSITION_EVERY = 15000
++
++const readLocal = () => {
++  try {
++    return JSON.parse(localStorage.getItem(LOCAL)) || {}
++  } catch {
++    return {}
++  }
++}
++const writeLocal = (value) =>
++  localStorage.setItem(LOCAL, JSON.stringify({ ...readLocal(), ...value }))
++
++const songsOf = (queue) => queue.filter((q) => !q.isRadio && q.trackId)
++
++/** Coda come la vede il server: ID dei brani (niente radio), indice del brano in corso, sua chiave. */
++const snapshot = (player) => {
++  const songs = songsOf(player.queue)
++  const playing =
++    player.current?.trackId ?? player.queue[player.savedPlayIndex]?.trackId
++  const current = Math.max(
++    0,
++    songs.findIndex((q) => q.trackId === playing),
++  )
++  const ids = songs.map((q) => q.trackId)
++  return {
++    ids,
++    current,
++    trackId: ids[current],
++    key: `${ids.join()}|${current}`,
++  }
++}
++
++export const useSharedQueue = (audio) => {
++  const dispatch = useDispatch()
++  const player = useSelector((state) => state.player)
++  const playerRef = useRef(player)
++  playerRef.current = player
++  const ready = useRef(false) // finché non si è deciso quale coda vale, non si salva nulla
++  const lastKey = useRef(null)
++  const pendingSeek = useRef(null) // { trackId, position }
++  // la libreria del player fa partire il brano quando cambiano insieme lista e indice: dopo il ripristino si ferma
++  // quel primo avvio (una volta sola, se non si è ancora toccato nulla), così si riparte in pausa
++  const holdUntil = useRef(0)
++
++  // all'avvio: coda del server o di questo browser, la più recente
++  useEffect(() => {
++    let cancelled = false
++    const local = readLocal()
++    const initialKey = snapshot(playerRef.current).key
++    const fromLocal = () =>
++      local.trackId &&
++      (pendingSeek.current = {
++        trackId: local.trackId,
++        position: local.position || 0,
++      })
++    dataProvider
++      .getPlayQueue()
++      .then(({ data: q }) => {
++        if (cancelled) return
++        // si è già scelto qualcosa da ascoltare prima della risposta: vale quello
++        if (snapshot(playerRef.current).key !== initialKey) return
++        const songs = (q.items || []).filter((s) => !s.missing)
++        const serverAt = Date.parse(q.updatedAt) || 0
++        if (!songs.length || serverAt <= (local.at || 0)) return fromLocal()
++        const current = Math.min(Math.max(q.current || 0, 0), songs.length - 1)
++        const mine = snapshot(playerRef.current)
++        const same =
++          mine.ids.join() === songs.map((s) => s.id).join() &&
++          mine.current === current
++        if (!same) {
++          holdUntil.current = Date.now() + 8000
++          dispatch(restoreQueue(songs, current))
++        }
++        pendingSeek.current = {
++          trackId: songs[current].id,
++          position: q.position || 0,
++        }
++        writeLocal({
++          at: serverAt,
++          trackId: songs[current].id,
++          position: q.position || 0,
++        })
++      })
++      .catch(fromLocal)
++      .finally(() => {
++        if (cancelled) return
++        // la coda appena ripristinata non è una modifica da salvare
++        setTimeout(() => {
++          lastKey.current = snapshot(playerRef.current).key
++          ready.current = true
++        }, 0)
++      })
++    return () => {
++      cancelled = true
++    }
++  }, [dispatch])
++
++  // coda o brano cambiati: si salva tutto (poco dopo, per raccogliere più modifiche insieme)
++  const { key } = snapshot(player)
++  useEffect(() => {
++    if (!ready.current || key === lastKey.current) return
++    const timer = setTimeout(() => {
++      const s = snapshot(playerRef.current)
++      lastKey.current = s.key
++      const position = Math.round((audio?.currentTime || 0) * 1000)
++      writeLocal({ at: Date.now(), trackId: s.trackId ?? null, position })
++      const request = s.ids.length
++        ? dataProvider.savePlayQueue({
++            ids: s.ids,
++            current: s.current,
++            position,
++          })
++        : dataProvider.clearPlayQueue()
++      request.catch(() => {}) // senza rete resta la copia locale
++    }, SAVE_DELAY)
++    return () => clearTimeout(timer)
++  }, [key, audio])
++
++  // il punto del brano: mentre suona, in pausa, dopo un salto e quando si chiude
++  useEffect(() => {
++    if (!audio) return
++    const savePosition = (keepalive = false) => {
++      if (!ready.current) return
++      const s = snapshot(playerRef.current)
++      if (!s.trackId || s.key !== lastKey.current) return // la coda nuova la salva l'effetto qui sopra
++      const position = Math.round(audio.currentTime * 1000)
++      writeLocal({ trackId: s.trackId, position })
++      const body = { current: s.current, position }
++      if (keepalive) {
++        // la pagina si chiude: niente risposta da aspettare
++        fetch(baseUrl(URL), {
++          method: 'PUT',
++          keepalive: true,
++          body: JSON.stringify(body),
++          headers: {
++            'Content-Type': 'application/json',
++            'X-ND-Authorization': `Bearer ${localStorage.getItem('token')}`,
++          },
++        }).catch(() => {})
++      } else {
++        dataProvider.updatePlayQueue(body).catch(() => {})
++      }
++    }
++    const timer = setInterval(
++      () => !audio.paused && savePosition(),
++      POSITION_EVERY,
++    )
++    const onPause = () => savePosition()
++    const onHide = () =>
++      document.visibilityState === 'hidden' && savePosition(true)
++    const onLeave = () => savePosition(true)
++    audio.addEventListener('pause', onPause)
++    audio.addEventListener('seeked', onPause)
++    document.addEventListener('visibilitychange', onHide)
++    window.addEventListener('pagehide', onLeave)
++    return () => {
++      clearInterval(timer)
++      audio.removeEventListener('pause', onPause)
++      audio.removeEventListener('seeked', onPause)
++      document.removeEventListener('visibilitychange', onHide)
++      window.removeEventListener('pagehide', onLeave)
++    }
++  }, [audio])
++
++  // ripresa dal punto salvato, appena il brano giusto è caricato
++  useEffect(() => {
++    if (!audio) return
++    const apply = () => {
++      const pending = pendingSeek.current
++      if (!pending) return
++      const playing = snapshot(playerRef.current).trackId
++      if (!playing || audio.readyState < 1) return
++      pendingSeek.current = null
++      if (
++        playing === pending.trackId &&
++        audio.currentTime < 1 &&
++        pending.position > 0
++      ) {
++        // dopo un salto la libreria, appena il brano è pronto, lo fa ripartire: quel riavvio si ferma
++        if (audio.paused) holdUntil.current = Date.now() + 3000
++        audio.currentTime = Math.min(
++          pending.position / 1000,
++          Math.max(0, audio.duration - 1) || Infinity,
++        )
++      }
++    }
++    // un avvio entro pochi secondi dal ripristino, senza che si sia toccato nulla, è quello automatico
++    const touched = () => (holdUntil.current = 0)
++    const hold = () => {
++      if (Date.now() > holdUntil.current) return
++      holdUntil.current = 0
++      audio.pause()
++    }
++    document.addEventListener('pointerdown', touched, true)
++    document.addEventListener('keydown', touched, true)
++    audio.addEventListener('play', hold)
++    audio.addEventListener('loadedmetadata', apply)
++    audio.addEventListener('canplay', apply)
++    const timer = setInterval(apply, 500) // anche se i metadati erano già arrivati
++    const stop = setTimeout(() => clearInterval(timer), 20000)
++    return () => {
++      audio.removeEventListener('play', hold)
++      document.removeEventListener('pointerdown', touched, true)
++      document.removeEventListener('keydown', touched, true)
++      audio.removeEventListener('loadedmetadata', apply)
++      audio.removeEventListener('canplay', apply)
++      clearInterval(timer)
++      clearTimeout(stop)
++    }
++  }, [audio])
++}
+diff --git a/ui/src/common/ContextMenus.jsx b/ui/src/common/ContextMenus.jsx
+index 4407392..beea052 100644
+--- a/ui/src/common/ContextMenus.jsx
++++ b/ui/src/common/ContextMenus.jsx
+@@ -6,6 +6,7 @@ import Menu from '@material-ui/core/Menu'
+ import MenuItem from '@material-ui/core/MenuItem'
+ import MoreVertIcon from '@material-ui/icons/MoreVert'
+ import { MdQuestionMark } from 'react-icons/md'
++import { menuPosition, takeRightClickPosition } from './rightClickMenu' // [Byloth patch]
+ import { makeStyles } from '@material-ui/core/styles'
+ import {
+   useDataProvider,
+@@ -50,7 +51,7 @@ const MoreButton = ({ record, onClick, info, ...rest }) => {
+       }
+     : onClick
+   return (
+-    <IconButton onClick={handleClick} size={'small'} {...rest}>
++    <IconButton onClick={handleClick} size={'small'} data-by-more {...rest}>
+       {record?.missing ? (
+         <MdQuestionMark fontSize={'large'} />
+       ) : (
+@@ -78,6 +79,7 @@ const ContextMenu = ({
+   const { permissions } = usePermissions()
+   const refreshMetadata = useRefreshMetadata()
+   const [anchorEl, setAnchorEl] = useState(null)
++  const [anchorPos, setAnchorPos] = useState(null) // [Byloth patch] clic destro
+ 
+   const isArtist = resource === 'artist'
+   const downloadSize = isArtist ? artistDownloadSize(record) : record?.size
+@@ -156,6 +158,7 @@ const ContextMenu = ({
+   const handleClick = (e) => {
+     e.preventDefault()
+     setAnchorEl(e.currentTarget)
++    setAnchorPos(takeRightClickPosition()) // [Byloth patch]
+     e.stopPropagation()
+   }
+ 
+@@ -222,6 +225,7 @@ const ContextMenu = ({
+       <Menu
+         id="context-menu"
+         anchorEl={anchorEl}
++        {...menuPosition(anchorPos)} // [Byloth patch]
+         keepMounted
+         open={open}
+         onClose={handleOnClose}
+diff --git a/ui/src/common/SongContextMenu.jsx b/ui/src/common/SongContextMenu.jsx
+index ac5b10e..96b9a3d 100644
+--- a/ui/src/common/SongContextMenu.jsx
++++ b/ui/src/common/SongContextMenu.jsx
+@@ -8,6 +8,7 @@ import {
+   useDataProvider,
+ } from 'react-admin'
+ import { IconButton, Menu, MenuItem } from '@material-ui/core'
++import { menuPosition, takeRightClickPosition } from './rightClickMenu' // [Byloth patch]
+ import { makeStyles } from '@material-ui/core/styles'
+ import MoreVertIcon from '@material-ui/icons/MoreVert'
+ import { MdQuestionMark } from 'react-icons/md'
+@@ -42,7 +43,7 @@ const MoreButton = ({ record, onClick, info }) => {
+       }
+     : onClick
+   return (
+-    <IconButton onClick={handleClick} size={'small'}>
++    <IconButton onClick={handleClick} size={'small'} data-by-more>
+       {record?.missing ? (
+         <MdQuestionMark fontSize={'large'} />
+       ) : (
+@@ -65,6 +66,7 @@ export const SongContextMenu = ({
+   const notify = useNotify()
+   const dataProvider = useDataProvider()
+   const [anchorEl, setAnchorEl] = useState(null)
++  const [anchorPos, setAnchorPos] = useState(null) // [Byloth patch] clic destro
+   const [playlistAnchorEl, setPlaylistAnchorEl] = useState(null)
+   const [playlists, setPlaylists] = useState([])
+   const [playlistsLoaded, setPlaylistsLoaded] = useState(false)
+@@ -172,6 +174,7 @@ export const SongContextMenu = ({
+ 
+   const handleClick = (e) => {
+     setAnchorEl(e.currentTarget)
++    setAnchorPos(takeRightClickPosition()) // [Byloth patch]
+     if (!playlistsLoaded) {
+       const id = record.mediaFileId || record.id
+       dataProvider
+@@ -249,6 +252,7 @@ export const SongContextMenu = ({
+       <Menu
+         id={'menu' + record.id}
+         anchorEl={anchorEl}
++        {...menuPosition(anchorPos)} // [Byloth patch]
+         open={open}
+         onClose={handleMainMenuClose}
+       >
+diff --git a/ui/src/common/rightClickMenu.js b/ui/src/common/rightClickMenu.js
+new file mode 100644
+index 0000000..dc18f77
+--- /dev/null
++++ b/ui/src/common/rightClickMenu.js
+@@ -0,0 +1,53 @@
++// [Byloth patch] Clic destro su una riga (brano, album, artista, playlist…) = clic sui tre puntini della riga, con il
++// menu aperto dove si è cliccato. Fuori dalle righe, nei campi di testo o con del testo selezionato resta il menu
++// del browser.
++const ROW = 'tr, .MuiGridListTile-root, .MuiListItem-root'
++const MORE = '[data-by-more]'
++
++let pending = null
++
++/** Posizione del clic destro che ha aperto il menu (una volta sola), o null se il menu si apre dal pulsante. */
++export const takeRightClickPosition = () => {
++  const p = pending
++  pending = null
++  return p
++}
++
++/** Proprietà del <Menu> di Material UI: al punto del clic destro, altrimenti ancorato al pulsante. */
++export const menuPosition = (pos) => {
++  if (!pos) return {}
++  // come i menu del sistema: sotto e a destra del puntatore; verso l'alto / a sinistra se lo spazio non basta
++  const up = pos.y > window.innerHeight * 0.55
++  const left = pos.x > window.innerWidth - 280
++  return {
++    anchorReference: 'anchorPosition',
++    anchorPosition: { top: pos.y, left: pos.x },
++    transformOrigin: {
++      vertical: up ? 'bottom' : 'top',
++      horizontal: left ? 'right' : 'left',
++    },
++  }
++}
++
++const onContextMenu = (e) => {
++  if (e.pointerType === 'touch' || e.shiftKey) return // tocco lungo e Maiusc+clic destro: comportamento di sempre
++  const t = e.target
++  if (
++    !(t instanceof Element) ||
++    t.closest('input, textarea, [contenteditable], .MuiPopover-root')
++  )
++    return
++  if (String(window.getSelection?.() || '').trim()) return
++  const row = t.closest(ROW)
++  const button = row?.querySelector(MORE)
++  if (!button || button.disabled) return
++  e.preventDefault()
++  pending = { x: e.clientX, y: e.clientY }
++  button.click()
++  setTimeout(() => (pending = null), 0) // se il pulsante non ha aperto nulla
++}
++
++if (typeof document !== 'undefined' && !window.__byRightClickMenu) {
++  window.__byRightClickMenu = true
++  document.addEventListener('contextmenu', onContextMenu)
++}
+diff --git a/ui/src/dataProvider/wrapperDataProvider.js b/ui/src/dataProvider/wrapperDataProvider.js
+index d0ef79a..c916e8c 100644
+--- a/ui/src/dataProvider/wrapperDataProvider.js
++++ b/ui/src/dataProvider/wrapperDataProvider.js
+@@ -269,6 +269,19 @@ const wrapperDataProvider = {
+     fetchData(`${REST_URL}/listenbrainz/link`, { method: 'DELETE' }),
+   rescanPlugins: () =>
+     fetchData(`${REST_URL}/plugin/rescan`, { method: 'POST' }),
++  // [Byloth patch] coda condivisa con l'account (audioplayer/sharedQueue.js)
++  getPlayQueue: () => fetchData(`${REST_URL}/queue`),
++  savePlayQueue: (queue) =>
++    fetchData(`${REST_URL}/queue`, {
++      method: 'POST',
++      body: JSON.stringify(queue),
++    }),
++  updatePlayQueue: (changes) =>
++    fetchData(`${REST_URL}/queue`, {
++      method: 'PUT',
++      body: JSON.stringify(changes),
++    }),
++  clearPlayQueue: () => fetchData(`${REST_URL}/queue`, { method: 'DELETE' }),
+ }
+ 
+ export default wrapperDataProvider
 diff --git a/ui/src/i18n/en.json b/ui/src/i18n/en.json
 index f2077b6..112d4aa 100644
 --- a/ui/src/i18n/en.json
@@ -1553,7 +2032,7 @@ index 0000000..c7c02a7
 +export default DownloadAppItem
 diff --git a/ui/src/layout/DownloadAppItem.test.jsx b/ui/src/layout/DownloadAppItem.test.jsx
 new file mode 100644
-index 0000000..062add4
+index 0000000..bb01429
 --- /dev/null
 +++ b/ui/src/layout/DownloadAppItem.test.jsx
 @@ -0,0 +1,22 @@
@@ -1571,7 +2050,7 @@ index 0000000..062add4
 +describe('installerFor', () => {
 +  it('offers the installer of the current desktop system', () => {
 +    expect(installerFor(UA.windows, false)).toMatch(/Windows.*\.exe$/)
-+    expect(installerFor(UA.linux, false)).toMatch(/Linux.*\.AppImage$/)
++    expect(installerFor(UA.linux, false)).toMatch(/Linux.*\.(AppImage|deb)$/) // .deb con installer propri (.env.local)
 +  })
 +  it('offers nothing on phones, unsupported systems or inside the app', () => {
 +    expect(installerFor(UA.android, false)).toBeNull()
@@ -1972,3 +2451,35 @@ index a5a2c07..8f65e97 100644
 +  if (category === 'artist' || category === 'song') return `${category}:${list || 'all'}`
 +  return category
 +}
+diff --git a/ui/src/reducers/playerReducer.js b/ui/src/reducers/playerReducer.js
+index 0ba6b43..be89808 100644
+--- a/ui/src/reducers/playerReducer.js
++++ b/ui/src/reducers/playerReducer.js
+@@ -12,6 +12,7 @@ import {
+   PLAYER_SYNC_QUEUE,
+   PLAYER_SET_MODE,
+   PLAYER_REFRESH_QUEUE,
++  PLAYER_RESTORE_QUEUE, // [Byloth patch]
+ } from '../actions'
+ import config from '../config'
+ 
+@@ -264,6 +265,19 @@ export const playerReducer = (previousState = initialState, payload) => {
+           previousState.savedPlayIndex >= 0 ? previousState.savedPlayIndex : 0,
+       }
+     }
++    // [Byloth patch] coda condivisa: la coda salvata sul server sostituisce quella del browser, senza farla partire
++    case PLAYER_RESTORE_QUEUE: {
++      const { songs, current } = payload.data
++      return {
++        ...previousState,
++        queue: songs.map(mapToAudioLists),
++        current: {},
++        clear: true,
++        autoPlay: false,
++        playIndex: current,
++        savedPlayIndex: current,
++      }
++    }
+     default:
+       return previousState
+   }

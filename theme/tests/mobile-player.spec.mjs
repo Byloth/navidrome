@@ -176,6 +176,9 @@ test('con un tema non Byloth resta il player originale', async ({ browser, ids }
   mobileOnly(info)
   const { newContext } = await import('../tools/lib.mjs')
   const ctx = await newContext(browser, 'mobile', 'DarkTheme', { storageState: '.auth/state.json' })
+  // senza la coda condivisa del server (patch sharedQueue.js): con una coda già presente all'apertura, il player
+  // originale su telefono si apre a schermo intero e coprirebbe la pagina (comportamento di Navidrome, non del tema)
+  await ctx.addInitScript(() => localStorage.setItem('byloth-queue', JSON.stringify({ at: 4102444800000 })))
   const p = await ctx.newPage()
   await p.goto(BASE + `/#/album/${ids.album}/show`)
   await settle(p)
