@@ -1505,10 +1505,10 @@ index 0000000..39c3e13
 +}
 diff --git a/ui/src/audioplayer/sharedQueue.js b/ui/src/audioplayer/sharedQueue.js
 new file mode 100644
-index 0000000..50e377a
+index 0000000..4101a35
 --- /dev/null
 +++ b/ui/src/audioplayer/sharedQueue.js
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,242 @@
 +// [Byloth patch] Coda condivisa con l'account (decisione utente 2026-12-23).
 +// La coda, il brano in corso e il punto del brano si salvano sul server (API nativa /api/queue: è la stessa coda di
 +// getPlayQueue/savePlayQueue delle app Subsonic). All'avvio vince la coda salvata più di recente, del server o di
@@ -1564,9 +1564,6 @@ index 0000000..50e377a
 +  const ready = useRef(false) // finché non si è deciso quale coda vale, non si salva nulla
 +  const lastKey = useRef(null)
 +  const pendingSeek = useRef(null) // { trackId, position }
-+  // la libreria del player fa partire il brano quando cambiano insieme lista e indice: dopo il ripristino si ferma
-+  // quel primo avvio (una volta sola, se non si è ancora toccato nulla), così si riparte in pausa
-+  const holdUntil = useRef(0)
 +
 +  // all'avvio: coda del server o di questo browser, la più recente
 +  useEffect(() => {
@@ -1593,10 +1590,7 @@ index 0000000..50e377a
 +        const same =
 +          mine.ids.join() === songs.map((s) => s.id).join() &&
 +          mine.current === current
-+        if (!same) {
-+          holdUntil.current = Date.now() + 8000
-+          dispatch(restoreQueue(songs, current))
-+        }
++        if (!same) dispatch(restoreQueue(songs, current))
 +        pendingSeek.current = {
 +          trackId: songs[current].id,
 +          position: q.position || 0,
@@ -1688,6 +1682,43 @@ index 0000000..50e377a
 +    }
 +  }, [audio])
 +
++  // All'apertura non parte nulla, nemmeno per un istante. La libreria del player prova ad avviare il brano quando carica
++  // la coda (ripristinata dal server) e dopo il salto al punto salvato: finché non si tocca la pagina, quelle richieste
++  // di avvio non arrivano al browser. Il blocco cade al primo tocco o tasto, o poco dopo che il brano è pronto.
++  useEffect(() => {
++    if (!audio) return
++    const play = audio.play
++    let holding = true
++    audio.play = function () {
++      if (!holding) return play.call(this)
++      // come un avvio rifiutato dal browser: la libreria resta in pausa
++      return Promise.reject(
++        new DOMException('In attesa di un gesto', 'AbortError'),
++      )
++    }
++    const release = () => {
++      holding = false
++      clearTimeout(cap)
++      clearTimeout(settle)
++      document.removeEventListener('pointerdown', release, true)
++      document.removeEventListener('keydown', release, true)
++      audio.removeEventListener('canplay', onReady)
++    }
++    let settle = 0
++    const onReady = () => {
++      clearTimeout(settle)
++      settle = setTimeout(release, 1500) // lascia passare anche il "pronto" che segue il salto
++    }
++    const cap = setTimeout(release, 10000)
++    document.addEventListener('pointerdown', release, true)
++    document.addEventListener('keydown', release, true)
++    audio.addEventListener('canplay', onReady)
++    return () => {
++      release()
++      audio.play = play
++    }
++  }, [audio])
++
 +  // ripresa dal punto salvato, appena il brano giusto è caricato
 +  useEffect(() => {
 +    if (!audio) return
@@ -1702,32 +1733,17 @@ index 0000000..50e377a
 +        audio.currentTime < 1 &&
 +        pending.position > 0
 +      ) {
-+        // dopo un salto la libreria, appena il brano è pronto, lo fa ripartire: quel riavvio si ferma
-+        if (audio.paused) holdUntil.current = Date.now() + 3000
 +        audio.currentTime = Math.min(
 +          pending.position / 1000,
 +          Math.max(0, audio.duration - 1) || Infinity,
 +        )
 +      }
 +    }
-+    // un avvio entro pochi secondi dal ripristino, senza che si sia toccato nulla, è quello automatico
-+    const touched = () => (holdUntil.current = 0)
-+    const hold = () => {
-+      if (Date.now() > holdUntil.current) return
-+      holdUntil.current = 0
-+      audio.pause()
-+    }
-+    document.addEventListener('pointerdown', touched, true)
-+    document.addEventListener('keydown', touched, true)
-+    audio.addEventListener('play', hold)
 +    audio.addEventListener('loadedmetadata', apply)
 +    audio.addEventListener('canplay', apply)
 +    const timer = setInterval(apply, 500) // anche se i metadati erano già arrivati
 +    const stop = setTimeout(() => clearInterval(timer), 20000)
 +    return () => {
-+      audio.removeEventListener('play', hold)
-+      document.removeEventListener('pointerdown', touched, true)
-+      document.removeEventListener('keydown', touched, true)
 +      audio.removeEventListener('loadedmetadata', apply)
 +      audio.removeEventListener('canplay', apply)
 +      clearInterval(timer)

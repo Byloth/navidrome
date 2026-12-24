@@ -332,5 +332,8 @@ Maquette approvata: artefatto "App desktop: barra del titolo e gesti" (copia loc
 - Centro della finestra: brano in corso in una pillola `state-hover`, con barre animate (ferme in pausa, nessuna animazione
   con "riduci movimento"); sotto i 720 px resta solo il titolo, sotto i 520 px sparisce.
 - Destra: riduci, ingrandisci/ripristina, chiudi 46×40, chiudi rosso `#c42b1c` al passaggio (convenzione di Windows).
-- Gesto a due dita: cerchio di 44 px che entra dal bordo seguendo le dita (180 px di scorrimento per arrivare in fondo); a
-  fine corsa diventa d'accento e lasciando si naviga; la freccia ruota fino a puntare dove si andrà.
+- Gesto a due dita, con le soglie di Chrome perché si senta uguale nel browser e nell'app: il cerchio compare dopo 60 px di
+  scorrimento orizzontale ed è pieno al 30% del lato più lungo dello schermo; poi diventa d'accento e lasciando (o restando
+  oltre la soglia per 300 ms) si cambia pagina. Cerchio di 44 px, vetro sfocato (`blur(20px) saturate(1.4)`) finché non è
+  pronto; entra dal bordo e si ferma lì; la freccia ruota fino a puntare dove si andrà.
+- Nessun effetto elastico negli scorrimenti dell'app, né orizzontale né verticale (decisione utente 2026-12-23).

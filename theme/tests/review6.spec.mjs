@@ -112,6 +112,7 @@ const audioState = (p) =>
 
 test('coda condivisa: un altro browser riparte dalla stessa coda, in pausa, dal punto in cui si era', async ({ page, ids, browser }, info) => {
   test.skip(info.project.name === 'mobile', 'basta un progetto: è logica, non layout')
+  await page.context().unroute('**/api/queue') // qui la coda del server serve vera (fixtures.mjs la finge per gli altri)
   await playAlbum(page, ids)
   const next = page.locator('.react-jinke-music-player-main .next-audio').first()
   await next.click()
@@ -126,6 +127,10 @@ test('coda condivisa: un altro browser riparte dalla stessa coda, in pausa, dal 
   await page.waitForTimeout(2000)
   const a = await audioState(page)
 
+  // conta gli avvii del brano: all'apertura non ce ne deve essere nessuno, nemmeno per un istante
+  const countPlays = () =>
+    (window.__plays = 0) || document.addEventListener('play', () => window.__plays++, true)
+  await page.addInitScript(countPlays)
   // stesso browser, riaperto: riparte dal punto (prima tornava a zero)
   await page.reload()
   await settle(page)
@@ -134,6 +139,7 @@ test('coda condivisa: un altro browser riparte dalla stessa coda, in pausa, dal 
   expect(again.title).toBe(a.title)
   expect(again.paused).toBe(true)
   expect(Math.abs(again.pos - 95)).toBeLessThanOrEqual(2)
+  expect(await page.evaluate(() => window.__plays)).toBe(0)
 
   // un altro browser, senza una coda sua
   const config = await page.evaluate(() => window.__APP_CONFIG__)
@@ -147,6 +153,7 @@ test('coda condivisa: un altro browser riparte dalla stessa coda, in pausa, dal 
     localStorage.setItem('state', JSON.stringify(s))
     localStorage.removeItem('byloth-queue')
   }, config)
+  await ctx.addInitScript(countPlays)
   const other = await ctx.newPage()
   await other.goto(`${BASE}/#/album/all`)
   await settle(other)
@@ -156,11 +163,13 @@ test('coda condivisa: un altro browser riparte dalla stessa coda, in pausa, dal 
   expect(b.title).toBe(a.title)
   expect(b.paused).toBe(true)
   expect(Math.abs(b.pos - 95)).toBeLessThanOrEqual(2)
+  expect(await other.evaluate(() => window.__plays)).toBe(0)
   // Play: riprende da lì
   await other.locator('.react-jinke-music-player-main .play-btn').first().click()
   await other.waitForTimeout(2000)
   const c = await audioState(other)
   expect(c.paused).toBe(false)
+  expect(await other.evaluate(() => window.__plays)).toBeGreaterThan(0) // il contatore funziona
   expect(c.pos).toBeGreaterThanOrEqual(95)
   await ctx.close()
 })

@@ -29,6 +29,11 @@ export const test = base.extend({
       },
       [appConfig(), THEME],
     )
+    // Coda condivisa: i test girano in parallelo e salverebbero le loro code sul server, l'uno sopra l'altro. Qui la coda
+    // del server è finta (vuota, salvataggi ignorati); il test della coda condivisa la riattiva per sé.
+    await context.route('**/api/queue', (route) =>
+      route.request().method() === 'GET' ? route.fulfill({ json: {} }) : route.fulfill({ status: 204 }),
+    )
     await use(context)
   },
   page: async ({ page }, use) => {
