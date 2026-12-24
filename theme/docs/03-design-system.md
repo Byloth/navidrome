@@ -336,4 +336,7 @@ Maquette approvata: artefatto "App desktop: barra del titolo e gesti" (copia loc
   scorrimento orizzontale ed è pieno al 30% del lato più lungo dello schermo; poi diventa d'accento e lasciando (o restando
   oltre la soglia per 300 ms) si cambia pagina. Cerchio di 44 px, vetro sfocato (`blur(20px) saturate(1.4)`) finché non è
   pronto; entra dal bordo e si ferma lì; la freccia ruota fino a puntare dove si andrà.
+  Gesti di seguito: dopo un cambio di pagina il touchpad continua a mandare eventi per inerzia, sempre più piccoli; un
+  evento molto più grande del precedente (oltre il doppio + 2 px, dopo 500 ms di attesa) apre un gesto nuovo anche senza
+  pausa, così due gesti consecutivi non richiedono di muovere il mouse in mezzo.
 - Nessun effetto elastico negli scorrimenti dell'app, né orizzontale né verticale (decisione utente 2026-12-23).

@@ -387,10 +387,11 @@
       swipe.dot.style.opacity = '0'
     }
   }
-  // Niente effetto elastico, né in orizzontale né in verticale (decisione utente 2026-12-23). Su Windows lo spegne anche
-  // l'opzione del motore web (main.rs); questa regola copre gli altri motori e le aree che scorrono.
+  // Niente effetto elastico, né in orizzontale né in verticale (decisione utente 2026-12-23). Su Windows lo spegne
+  // l'opzione del motore web (main.rs); questa regola copre la pagina negli altri motori. Solo html e body: su ogni
+  // elemento fermerebbe lo scorrimento dove il puntatore è sopra un riquadro che taglia il contenuto (le copertine).
   const noBounce = document.createElement('style')
-  noBounce.textContent = 'html, body, * { overscroll-behavior: none !important; }'
+  noBounce.textContent = 'html, body { overscroll-behavior: none !important; }'
   // lo script parte prima che la pagina esista: la regola si aggiunge appena c'è dove metterla
   const addNoBounce = () => {
     const target = document.head ?? document.documentElement
@@ -403,42 +404,45 @@
   // evento della raffica: se quello passa, la pagina scorre (con l'effetto elastico ai bordi) fino alla fine del gesto.
   // Perciò si decide subito, al primo evento: se si può andare in quella direzione il gesto è nostro e la pagina resta
   // ferma; se no (niente pagina prima o dopo, o sotto il puntatore c'è qualcosa che scorre di lato) resta della pagina.
-  let burst = { mine: false, last: 0 }
-  window.addEventListener(
-    'wheel',
-    (e) => {
-      if (e.ctrlKey || e.deltaMode !== 0) return
-      const now = e.timeStamp
-      const fresh = now - burst.last > 200
-      burst.last = now
-      if (fresh) {
-        burst.mine = false
-        const dx = e.deltaX
-        if (Date.now() < swipe.cooldown || dx === 0 || Math.abs(dx) <= Math.abs(e.deltaY)) return
-        const dir = dx < 0 ? -1 : 1 // dita verso destra → contenuto a sinistra → Indietro
-        const go = canGo()
-        if (dir < 0 ? !go.back : !go.forward) return
-        if (scrollsSideways(e.target, dx)) return
-        burst.mine = true
-        swipe.dir = dir
-        swipe.sum = 0
-      }
-      if (!burst.mine) return
-      e.preventDefault()
-      if (!swipe.dir) return // gesto già concluso (navigazione fatta): il resto dell'inerzia si ignora
-      swipe.sum = Math.max(0, swipe.sum + e.deltaX * swipe.dir)
-      const p = progress()
-      draw(p)
-      clearTimeout(swipe.timer)
-      swipe.timer = setTimeout(finish, 200) // rilascio: la pausa che separa due raffiche
-      if (p >= 1 && !swipe.ready) swipe.ready = setTimeout(() => progress() >= 1 && finish(), READY_HOLD)
-      if (p < 1 && swipe.ready) {
-        clearTimeout(swipe.ready) // tornati indietro con le dita: si annulla
-        swipe.ready = 0
-      }
-    },
-    { passive: false },
-  )
+  let burst = { mine: false, last: 0, size: 0 }
+  const onWheel = (e) => {
+    if (e.ctrlKey || e.deltaMode !== 0) return
+    const now = e.timeStamp
+    const size = Math.hypot(e.deltaX, e.deltaY)
+    // Dopo un gesto il touchpad continua a mandare eventi per inerzia, sempre più piccoli: se le dita ripartono prima che
+    // si esaurisca, non c'è nessuna pausa e il nuovo gesto sembrerebbe la coda del vecchio. Lo riconosce il salto: un
+    // evento molto più grande del precedente, a gesto concluso, è un gesto nuovo.
+    const restart = !swipe.dir && Date.now() >= swipe.cooldown && burst.size < 3 && size > burst.size * 2 + 2
+    const fresh = now - burst.last > 200 || restart
+    burst.last = now
+    burst.size = size
+    if (fresh) {
+      burst.mine = false
+      const dx = e.deltaX
+      if (Date.now() < swipe.cooldown || dx === 0 || Math.abs(dx) <= Math.abs(e.deltaY)) return
+      const dir = dx < 0 ? -1 : 1 // dita verso destra → contenuto a sinistra → Indietro
+      const go = canGo()
+      if (dir < 0 ? !go.back : !go.forward) return
+      if (scrollsSideways(e.target, dx)) return
+      burst.mine = true
+      swipe.dir = dir
+      swipe.sum = 0
+    }
+    if (!burst.mine) return
+    e.preventDefault()
+    if (!swipe.dir) return // gesto già concluso (navigazione fatta): il resto dell'inerzia si ignora
+    swipe.sum = Math.max(0, swipe.sum + e.deltaX * swipe.dir)
+    const p = progress()
+    draw(p)
+    clearTimeout(swipe.timer)
+    swipe.timer = setTimeout(finish, 200) // rilascio: la pausa che separa due raffiche
+    if (p >= 1 && !swipe.ready) swipe.ready = setTimeout(() => progress() >= 1 && finish(), READY_HOLD)
+    if (p < 1 && swipe.ready) {
+      clearTimeout(swipe.ready) // tornati indietro con le dita: si annulla
+      swipe.ready = 0
+    }
+  }
+  window.addEventListener('wheel', onWheel, { passive: false })
 
   // gli eventi di <audio> non risalgono il DOM, ma si possono ascoltare in cattura
   for (const type of ['play', 'playing', 'pause', 'seeked', 'loadedmetadata', 'durationchange', 'ended', 'emptied']) {
