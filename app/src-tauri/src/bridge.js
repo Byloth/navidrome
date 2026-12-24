@@ -304,6 +304,7 @@
   }
   let lastPage = ''
   const reportPage = () => {
+    addNoBounce()
     const page = { ...canGo(), colors: pageColors() }
     const signature = JSON.stringify(page)
     if (signature === lastPage) return
@@ -315,10 +316,16 @@
   window.addEventListener('hashchange', () => setTimeout(reportPage, 0))
 
   // ── Gesto a due dita sul touchpad: verso destra Indietro, verso sinistra Avanti ──
-  // Lo scorrimento verticale resta del motore web (con il suo effetto elastico): qui si guarda solo quello orizzontale,
-  // e solo se sotto il puntatore non c'è qualcosa che scorre di lato.
-  const SWIPE = 180 // pixel di scorrimento per arrivare in fondo al gesto
-  const swipe = { dir: 0, sum: 0, timer: 0, cooldown: 0, host: null, dot: null }
+  // Si guarda solo lo scorrimento orizzontale, e solo se sotto il puntatore non c'è qualcosa che scorre di lato.
+  // Stesse soglie di Chrome, perché il gesto si senta uguale nel browser e nell'app
+  // (chromium content/browser/renderer_host/overscroll_configuration.cc e overscroll_controller.cc):
+  // la freccia compare dopo 60 px di scorrimento; si cambia pagina oltre il 30% del lato più lungo dello schermo.
+  const START = 60
+  const complete = () => 0.3 * Math.max(screen.width, screen.height)
+  const progress = () => Math.max(0, swipe.sum - START) / Math.max(1, complete() - START)
+  // arrivati in fondo si cambia pagina al rilascio; se il touchpad continua a mandare eventi (inerzia), poco dopo
+  const READY_HOLD = 300
+  const swipe = { dir: 0, sum: 0, timer: 0, ready: 0, cooldown: 0, host: null, dot: null }
   const indicator = () => {
     if (swipe.host?.isConnected) return swipe
     const host = document.createElement('div')
@@ -326,7 +333,8 @@
     const shadow = host.attachShadow({ mode: 'closed' })
     shadow.innerHTML = `<style>
       .dot{position:absolute;top:50%;width:44px;height:44px;margin-top:-22px;border-radius:50%;display:grid;place-items:center;
-        background:var(--by-glass-overlay,rgb(30 41 61 / .92));color:var(--by-text-secondary,#aeb8cc);
+        background:var(--by-glass-overlay,rgb(30 41 61 / .88));color:var(--by-text-secondary,#aeb8cc);
+        backdrop-filter:blur(20px) saturate(1.4);-webkit-backdrop-filter:blur(20px) saturate(1.4);
         box-shadow:0 4px 8px rgb(0 0 0 / .3),0 16px 40px rgb(0 0 0 / .4),inset 0 0 0 1px rgb(238 242 248 / .1);
         opacity:0;transition:background-color 140ms cubic-bezier(.2,0,0,1),color 140ms cubic-bezier(.2,0,0,1)}
       .dot.ready{background:var(--by-accent,#5aa9ff);color:var(--by-on-accent,#041224)}
@@ -341,7 +349,7 @@
   const draw = (p, out = false) => {
     const { dot } = indicator()
     const back = swipe.dir < 0
-    const x = -52 + Math.min(p, 1) * 76 + Math.max(0, p - 1) * 12 // entra dal bordo, poi quasi si ferma
+    const x = -52 + Math.min(p, 1) * 76 // entra dal bordo e si ferma lì
     dot.classList.toggle('out', out)
     dot.classList.toggle('ready', p >= 1)
     dot.style.left = back ? '0' : 'auto'
@@ -350,7 +358,7 @@
     // la freccia ruota fino a puntare nella direzione in cui si andrà
     const turn = (back ? -90 : 90) * (1 - Math.min(p, 1)) + (back ? 0 : 180)
     dot.style.transform = `translateX(${back ? x : -x}px) scale(${scale})`
-    dot.style.opacity = String(Math.min(1, p * 2.5))
+    dot.style.opacity = String(Math.min(1, p * 4))
     dot.firstElementChild.style.transform = `rotate(${turn}deg)`
   }
   const scrollsSideways = (el, dx) => {
@@ -363,7 +371,10 @@
     return false
   }
   const finish = () => {
-    const p = swipe.sum / SWIPE
+    const p = progress()
+    clearTimeout(swipe.timer)
+    clearTimeout(swipe.ready)
+    swipe.ready = 0
     const dir = swipe.dir
     swipe.dir = 0
     swipe.sum = 0
@@ -376,25 +387,55 @@
       swipe.dot.style.opacity = '0'
     }
   }
+  // Niente effetto elastico, né in orizzontale né in verticale (decisione utente 2026-12-23). Su Windows lo spegne anche
+  // l'opzione del motore web (main.rs); questa regola copre gli altri motori e le aree che scorrono.
+  const noBounce = document.createElement('style')
+  noBounce.textContent = 'html, body, * { overscroll-behavior: none !important; }'
+  // lo script parte prima che la pagina esista: la regola si aggiunge appena c'è dove metterla
+  const addNoBounce = () => {
+    const target = document.head ?? document.documentElement
+    if (target && !noBounce.isConnected) target.append(noBounce)
+  }
+  addNoBounce()
+  document.addEventListener('DOMContentLoaded', addNoBounce)
+
+  // Un gesto è una raffica di eventi "wheel". Il motore web (Chromium) lascia bloccare lo scorrimento solo dal primo
+  // evento della raffica: se quello passa, la pagina scorre (con l'effetto elastico ai bordi) fino alla fine del gesto.
+  // Perciò si decide subito, al primo evento: se si può andare in quella direzione il gesto è nostro e la pagina resta
+  // ferma; se no (niente pagina prima o dopo, o sotto il puntatore c'è qualcosa che scorre di lato) resta della pagina.
+  let burst = { mine: false, last: 0 }
   window.addEventListener(
     'wheel',
     (e) => {
-      if (e.ctrlKey || e.deltaMode !== 0 || Date.now() < swipe.cooldown) return
-      const dx = e.deltaX
-      if (!swipe.dir) {
-        if (Math.abs(dx) < 2 || Math.abs(dx) <= Math.abs(e.deltaY) * 1.5) return
+      if (e.ctrlKey || e.deltaMode !== 0) return
+      const now = e.timeStamp
+      const fresh = now - burst.last > 200
+      burst.last = now
+      if (fresh) {
+        burst.mine = false
+        const dx = e.deltaX
+        if (Date.now() < swipe.cooldown || dx === 0 || Math.abs(dx) <= Math.abs(e.deltaY)) return
         const dir = dx < 0 ? -1 : 1 // dita verso destra → contenuto a sinistra → Indietro
         const go = canGo()
-        if ((dir < 0 && !go.back) || (dir > 0 && !go.forward)) return
+        if (dir < 0 ? !go.back : !go.forward) return
         if (scrollsSideways(e.target, dx)) return
+        burst.mine = true
         swipe.dir = dir
         swipe.sum = 0
       }
+      if (!burst.mine) return
       e.preventDefault()
-      swipe.sum = Math.max(0, swipe.sum + dx * swipe.dir)
-      draw(swipe.sum / SWIPE)
+      if (!swipe.dir) return // gesto già concluso (navigazione fatta): il resto dell'inerzia si ignora
+      swipe.sum = Math.max(0, swipe.sum + e.deltaX * swipe.dir)
+      const p = progress()
+      draw(p)
       clearTimeout(swipe.timer)
-      swipe.timer = setTimeout(finish, 160)
+      swipe.timer = setTimeout(finish, 200) // rilascio: la pausa che separa due raffiche
+      if (p >= 1 && !swipe.ready) swipe.ready = setTimeout(() => progress() >= 1 && finish(), READY_HOLD)
+      if (p < 1 && swipe.ready) {
+        clearTimeout(swipe.ready) // tornati indietro con le dita: si annulla
+        swipe.ready = 0
+      }
     },
     { passive: false },
   )

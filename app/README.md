@@ -9,15 +9,15 @@ Apre il proprio server [Navidrome](https://www.navidrome.org/) in una finestra e
 - **Pagina del server**: si vede quella del server, quindi temi e aggiornamenti arrivano da lì. Funziona anche con un
   Navidrome non modificato.
 - **Controlli multimediali**: schermata di blocco, riquadro del volume e tasti della tastiera.
-- **Barra delle applicazioni** (Windows): precedente, play/pausa e successivo al centro dell'anteprima della finestra,
-  cuoricino dei preferiti in fondo a destra.
+- **Barra delle applicazioni** (Windows): cuoricino dei preferiti, precedente, play/pausa e successivo nell'anteprima della
+  finestra.
 - **Discord**: titolo, artista, album e avanzamento mentre si ascolta **da quest'app**. In pausa lo stato si toglie.
 - **Barra del titolo**: nostra, nei colori della pagina. A sinistra il menu dell'app (ricarica, cambia server,
   informazioni), Indietro e Avanti; al centro il brano in corso; a destra riduci, ingrandisci e chiudi. La X chiude l'app
   (niente icona accanto all'orologio). Su Windows 11 non c'è il riquadro delle disposizioni sul pulsante "ingrandisci".
 - **Avanti e indietro**: pulsanti nella barra, scorrimento orizzontale a due dita sul touchpad (verso destra Indietro, verso
-  sinistra Avanti, con un cerchio che segue le dita), tasti laterali del mouse e Alt+frecce. Lo scorrimento verticale resta
-  quello del motore web, con il suo effetto elastico.
+  sinistra Avanti, con un cerchio che segue le dita e le stesse soglie di Chrome), tasti laterali del mouse e Alt+frecce.
+  Niente effetto elastico negli scorrimenti.
 
 ## Compilare su Windows
 

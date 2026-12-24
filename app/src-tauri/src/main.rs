@@ -109,14 +109,18 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
     // Finestra senza la cornice di sistema: la barra del titolo è nostra (decisione utente 2026-12-23), con Indietro,
     // Avanti e il brano in corso. Sono due viste nella stessa finestra: la barra (pagina locale, con i permessi per
     // ridurre, ingrandire e chiudere) e sotto la pagina del server, che resta isolata come prima.
-    let window = WindowBuilder::new(app, MAIN)
+    let mut window = WindowBuilder::new(app, MAIN)
         .title("Navidrome")
         .inner_size(1280.0, 800.0)
         .min_inner_size(380.0, 560.0)
         .decorations(false)
         .shadow(true)
-        .background_color(BACKGROUND)
-        .build()?;
+        .background_color(BACKGROUND);
+    // la finestra "nuda" non prende da sola l'icona dell'app: sulla barra delle applicazioni comparirebbe un foglio
+    if let Some(icon) = app.default_window_icon() {
+        window = window.icon(icon.clone())?;
+    }
+    let window = window.build()?;
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
 
     let bar = with_browser_args(
@@ -175,11 +179,12 @@ const BACKGROUND: tauri::window::Color = tauri::window::Color(11, 16, 24, 255);
 /// Le opzioni del motore web devono essere le stesse per tutte le viste: su Windows condividono lo stesso motore.
 fn with_browser_args(builder: WebviewBuilder<tauri::Wry>) -> WebviewBuilder<tauri::Wry> {
     // Le prime tre sono quelle predefinite di Tauri, che altrimenti andrebbero perse. HardwareMediaKeyHandling spegne
-    // i controlli multimediali del motore web, che farebbero doppione coi nostri. L'ultima opzione serve ai comandi
+    // i controlli multimediali del motore web, che farebbero doppione coi nostri; ElasticOverscroll l'effetto elastico degli
+    // scorrimenti (decisione utente 2026-12-23). L'ultima opzione serve ai comandi
     // che arrivano da fuori (tastiera, schermata di blocco): per il browser non sono un clic sulla pagina.
     #[cfg(windows)]
     let builder = builder.additional_browser_args(
-        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling \
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling,ElasticOverscroll \
          --autoplay-policy=no-user-gesture-required",
     );
     builder
